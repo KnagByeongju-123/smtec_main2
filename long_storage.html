@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=7"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>장기보관 소재 관리 v1.0</title>
+<!-- SQ 5_2 수입자재 장기보관 식별 · 5_5 원자재 발청 예방 (3개월 초과 원소재 생산품 외관검사)
+     재고 판정: raw_material_receipt(코일별 입고) ↔ 투입 기록(daily_production.heat_nos · 작업일보 rawMaterials · material_attachment · mes_material_input · machine_status)
+     HEAT 표기 차이 보정: 입고 CSZ5349B-1(1) = MES CSZ5349B-01-01 / 입고 QGD0481-A3 = MES QGD0481-A-3 / 입고 26E1226911014A = MES 26E12269-11-014A / 슬리팅 CPG7580D → CPG7580D-1
+     같은 HEAT 재사용(태경 SPCC SP36079-1 등) → 투입일 직전 가장 최근 입고분에 배정, 나머지는 실사 필요
+     실사 결과: kv_store 'coil_stock_check_v1' {입고id:{s:'stock'|'gone',by,at}} · 외관검사 확인: kv_store 'longstore_vis_v1' -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Noto Sans KR','맑은 고딕',sans-serif;background:#f1f5f9;color:#0f172a;font-size:13px;padding-bottom:30px}
+.hdr{background:linear-gradient(135deg,#b91c1c,#7f1d1d);color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hdr h1{font-size:18px;font-weight:800}
+.hdr .sub{font-size:12px;opacity:.9}
+.hdr .me{margin-left:auto;font-size:12px;display:flex;gap:6px;align-items:center}
+.hdr .me input{font-size:12px;padding:3px 6px;border-radius:6px;border:0;width:90px}
+.tabs{display:flex;gap:4px;padding:10px 16px 0}
+.tabs button{font-size:13px;padding:7px 14px;border:1px solid #cbd5e1;border-bottom:0;border-radius:8px 8px 0 0;background:#e2e8f0;cursor:pointer;font-weight:700;color:#475569}
+.tabs button.on{background:#fff;color:#b91c1c}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:#fff;border-top:1px solid #cbd5e1}
+.bar input,.bar select{font-size:13px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
+.bar button,.act button{font-size:13px;padding:5px 12px;border-radius:6px;border:1px solid #b91c1c;background:#b91c1c;color:#fff;cursor:pointer}
+.bar button.w,.act button.w{background:#fff;color:#b91c1c}
+.act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 16px;font-size:12px;color:#475569}
+.act button.g{background:#15803d;border-color:#15803d}
+.act button.k{background:#475569;border-color:#475569}
+.sum{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding:10px 16px 0}
+.sum div{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer}
+.sum div.on{outline:2px solid #b91c1c}
+.sum b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.sum span{font-size:11.5px;color:#64748b}
+.sum small{font-size:11px;color:#64748b;margin-left:4px}
+.wrap{padding:8px 16px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:12px;min-width:1050px}
+th,td{border:1px solid #e2e8f0;padding:5px 6px;text-align:left;vertical-align:middle}
+th{background:#fee2e2;position:sticky;top:0;white-space:nowrap}
+td.c{text-align:center}td.r{text-align:right;font-variant-numeric:tabular-nums}
+.b{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:800;white-space:nowrap}
+.b-long{background:#fee2e2;color:#b91c1c}.b-soon{background:#ffedd5;color:#c2410c}.b-ok{background:#dcfce7;color:#15803d}
+.b-chk{background:#ede9fe;color:#6d28d9}.b-used{background:#e2e8f0;color:#475569}.b-mnt{background:#dbeafe;color:#1d4ed8}.b-gone{background:#f1f5f9;color:#94a3b8}
+.tag{font-size:10.5px;color:#6d28d9;margin-left:4px}
+.empty{padding:30px;text-align:center;color:#64748b}
+.note{padding:4px 16px;font-size:11.5px;color:#64748b;line-height:1.6}
+.vis-ok{color:#15803d;font-weight:800}.vis-ng{color:#b91c1c;font-weight:800}
+tr.sel td{background:#fef9c3}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;display:none;z-index:9}
+@media (max-width:800px){.sum{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media print{.tabs,.bar,.act,.hdr .me,.note,td.ck,th.ck{display:none}.wrap{overflow:visible}table{min-width:0}}
+</style>
+</head>
+<body>
+<div class="hdr">
+  <div><h1>⏳ 장기보관 소재 관리</h1><div class="sub">입고 후 90일 초과 원소재 식별 · 장기보관 소재 투입 생산품 외관검사 (SQ 5_2 · 5_5)</div></div>
+  <div class="me">확인자 <input id="me" placeholder="이름" onchange="localStorage.setItem('ls_user',this.value.trim())"></div>
+</div>
+
+<div class="tabs">
+  <button id="t1" class="on" onclick="tab(1)">📦 재고 장기보관</button>
+  <button id="t2" onclick="tab(2)">🏭 장기보관 소재 투입 생산 (외관검사)</button>
+</div>
+
+<div id="p1">
+  <div class="bar">
+    <label>상태 <select id="fs" onchange="sumFilter='';render()">
+      <option value="alert">⚠️ 조치 대상 (장기·임박·실사)</option>
+      <option value="stock">재고 전체 (장기·임박·정상)</option>
+      <option value="long">🔴 장기보관 (90일 이상)</option>
+      <option value="soon">🟠 임박 (60~89일)</option>
+      <option value="ok">🟢 정상 재고</option>
+      <option value="chk">🟣 실사 필요</option>
+      <option value="used">투입 확인</option>
+      <option value="mnt">장착중</option>
+      <option value="gone">소진 (실사)</option>
+      <option value="all">전체</option>
+    </select></label>
+    <label>재질 <select id="fm" onchange="render()"><option value="">전체</option></select></label>
+    <label>업체 <select id="fv" onchange="render()"><option value="">전체</option></select></label>
+    <label>입고월 <select id="fd" onchange="render()"><option value="">전체</option></select></label>
+    <label>검색 <input id="fq" placeholder="HEAT · 품목" size="14" oninput="render()"></label>
+    <button onclick="load()">🔄 새로고침</button>
+    <button class="w" onclick="xls()">📥 엑셀</button>
+    <button class="w" onclick="window.print()">🖨️ 인쇄</button>
+    <span id="st" style="color:#64748b;font-size:12px"></span>
+  </div>
+  <div class="sum" id="sum"></div>
+  <div class="act">
+    <span id="selInfo">선택 0건</span>
+    <button class="g" onclick="mark('stock')">✅ 선택 → 재고 있음 (실사 확인)</button>
+    <button class="k" onclick="mark('gone')">🗑️ 선택 → 재고 없음 (소진·오등록)</button>
+    <button class="w" onclick="mark('clear')">↩️ 실사 결과 지우기</button>
+  </div>
+  <div class="wrap"><table id="tbl"></table></div>
+  <div class="note">
+    · <b>판정 기준</b>: 입고일로부터 90일 이상 = 🔴 장기보관 (식별표 부착 · 사용 전 외관 확인) / 60~89일 = 🟠 임박 (선입선출 우선 사용)<br>
+    · <b>재고 판정</b>: 입고 코일의 HEAT가 MES 생산실적·작업일보·소재장착 기록에 한 번이라도 나오면 '투입 확인'. 탈착 후 잔량을 다시 보관한 코일은 '재고 있음'으로 실사 처리하세요.<br>
+    · <b>🟣 실사 필요</b>: ① MES 생산실적 수집(<span id="ds"></span>) 이전 입고분은 기록으로 소진 여부를 알 수 없음 ② 같은 HEAT가 여러 번 입고된 경우(예: 태경 SPCC) 어느 코일이 쓰였는지 구분 불가 → 창고 실사 후 '재고 있음 / 재고 없음'으로 한 번 정리하면 이후 자동 관리됩니다.
+  </div>
+</div>
+
+<div id="p2" style="display:none">
+  <div class="bar">
+    <label>기간 <input type="date" id="g1" onchange="render2()"> ~ <input type="date" id="g2" onchange="render2()"></label>
+    <label>확인 <select id="gk" onchange="render2()"><option value="todo">미확인만</option><option value="">전체</option><option value="done">확인 완료</option></select></label>
+    <label>검색 <input id="gq" placeholder="품번 · HEAT · 호기" size="14" oninput="render2()"></label>
+    <button class="w" onclick="xls2()">📥 엑셀</button>
+    <button class="w" onclick="window.print()">🖨️ 인쇄</button>
+  </div>
+  <div class="sum" id="sum2"></div>
+  <div class="wrap"><table id="tbl2"></table></div>
+  <div class="note">
+    · 입고 후 90일 이상 지난 코일로 생산한 실적(MES 일별 생산실적 기준)입니다. 발청·이물 여부를 외관검사로 확인하고 결과를 기록하세요 (SQ 5_5 시정조치 증빙).<br>
+    · 소재 입고 기록이 있는 코일만 판정됩니다 (입고 등록 이전 재고 코일은 제외).
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const SB_URL='https://omngtyewdaqpphnzeate.supabase.co';
+const SB_KEY='sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D';
+const H={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY};
+const LONG_DAYS=90, SOON_DAYS=60;
+const KV_CHECK='coil_stock_check_v1', KV_VIS='longstore_vis_v1';
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>(Math.round(n||0)).toLocaleString('ko-KR');
+
+function today(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function days(a,b){return Math.round((Date.UTC(+b.slice(0,4),+b.slice(5,7)-1,+b.slice(8,10))-Date.UTC(+a.slice(0,4),+a.slice(5,7)-1,+a.slice(8,10)))/864e5);}
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>t.style.display='none',2600);}
+function me(){return (document.getElementById('me').value||'').trim();}
+
+async function getAll(path){
+  const out=[];let off=0;
+  for(;;){
+    const r=await fetch(SB_URL+'/rest/v1/'+path+'&limit=1000&offset='+off,{headers:H});
+    if(!r.ok)throw new Error(path.split('?')[0]+' 조회 실패 HTTP '+r.status);
+    const j=await r.json();out.push(...j);
+    if(j.length<1000)return out;off+=1000;
+  }
+}
+async function kvGet(key){
+  const r=await fetch(SB_URL+'/rest/v1/kv_store?key=eq.'+encodeURIComponent(key)+'&select=value',{headers:H});
+  if(!r.ok)throw new Error('kv 조회 실패 HTTP '+r.status);
+  const j=await r.json();return (j[0]&&j[0].value)||{};
+}
+async function kvPut(key,value){
+  const h=Object.assign({'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},H);
+  const r=await fetch(SB_URL+'/rest/v1/kv_store?on_conflict=key',{method:'POST',headers:h,body:JSON.stringify({key,value})});
+  if(!r.ok)throw new Error('저장 실패 HTTP '+r.status+' '+(await r.text()).slice(0,120));
+}
+
+/* ---------- HEAT 표기 보정 ---------- */
+// 문자/숫자 단위 토큰 + 숫자 앞자리 0 제거:  CSZ5349B-1(1) = CSZ5349B-01-01 → CSZ.5349.B.1.1
+function tokKey(h){
+  h=String(h||'').replace(/\s*외\s*\d+.*$/,'').toUpperCase();
+  const t=h.match(/[A-Z]+|\d+/g)||[];
+  return t.map(x=>/^\d+$/.test(x)?String(parseInt(x,10)):x).join('.');
+}
+// 구분자 제거:  26E1226911014A = 26E12269-11-014A
+function cmpKey(h){return String(h||'').replace(/\s*외\s*\d+.*$/,'').toUpperCase().replace(/[^A-Z0-9]/g,'');}
+
+let R=[], DATA_START='', CHECK={}, VIS={}, LONGUSE=[], MACH={};
+const sel=new Set();
+let sumFilter='';
+
+async function load(){
+  const st=document.getElementById('st');st.textContent='조회중...';
+  try{
+    const [rcv,dp,cl,att,inp,ms,chk,vis]=await Promise.all([
+      getAll('raw_material_receipt?select=id,item_code,material_type,thickness,width_mm,vendor_name,receipt_date,net_weight,heat_no,status&status=eq.synced&order=id'),
+      getAll('daily_production?select=ymd,machine_code,item_code,item_name,mold_code,shot_qty,heat_nos&order=ymd'),
+      getAll('mes_check_log?select=created_at,payload&category=eq.report&order=id').catch(()=>[]),
+      getAll('material_attachment?select=heat_no,attach_time,status,detach_type,machine_code&order=id').catch(()=>[]),
+      getAll('mes_material_input?select=heat_no,input_time,status&order=id').catch(()=>[]),
+      getAll('machine_status?select=machine_code,machine_name,heat_no,lot_no&order=machine_code').catch(()=>[]),
+      kvGet(KV_CHECK).catch(()=>({})),
+      kvGet(KV_VIS).catch(()=>({}))
+    ]);
+    CHECK=chk;VIS=vis;
+    MACH={};ms.forEach(m=>MACH[m.machine_code]=m.machine_name||m.machine_code);
+    DATA_START=dp.length?dp[0].ymd:today();
+    document.getElementById('ds').textContent=DATA_START+' 부터';
+
+    // 입고 코일 그룹 (HEAT 키별)
+    const byT={},byC={};
+    rcv.forEach(x=>{
+      x.tk=tokKey(x.heat_no);x.ck=cmpKey(x.heat_no);
+      x.uses=[];x.mounted=false;
+      if(x.tk)(byT[x.tk]=byT[x.tk]||[]).push(x);
+      if(x.ck)(byC[x.ck]=byC[x.ck]||[]).push(x);
+    });
+    const srt=l=>l.sort((a,b)=>a.receipt_date<b.receipt_date?-1:a.receipt_date>b.receipt_date?1:a.id-b.id);
+    Object.values(byT).forEach(srt);Object.values(byC).forEach(srt);
+
+    // 투입 기록의 HEAT → 입고 그룹 찾기 (정확 → 구분자 무시 → 슬리팅 앞부분)
+    const evT={},evC={};
+    function group(h){
+      const t=tokKey(h);if(!t)return null;
+      if(byT[t])return {g:byT[t],ev:evT,k:t};
+      const c=cmpKey(h);if(byC[c])return {g:byC[c],ev:evC,k:c};
+      const p=t.split('.');
+      for(let i=p.length-1;i>=2;i--){const k=p.slice(0,i).join('.');if(byT[k])return {g:byT[k],ev:evT,k};}
+      return null;
+    }
+    // 같은 HEAT가 여러 번 입고 → 투입일 직전 가장 최근 입고분에 배정
+    function pick(g,d){let c=null;for(const x of g){if(x.receipt_date<=d)c=x;else break;}return c;}
+    function use(h,d,src,info){
+      const f=group(h);if(!f||!d)return null;
+      f.ev[f.k]=true;
+      const x=pick(f.g,d);if(!x)return null;
+      x.uses.push({d,src});
+      return x;
+    }
+    LONGUSE=[];
+    dp.forEach(r=>{
+      String(r.heat_nos||'').split(',').map(s=>s.trim()).filter(Boolean).forEach(h=>{
+        const x=use(h,r.ymd,'MES');
+        if(x){
+          const age=days(x.receipt_date,r.ymd);
+          if(age>=LONG_DAYS)LONGUSE.push({ymd:r.ymd,mc:r.machine_code,item:r.item_code,name:r.item_name,mold:r.mold_code,shot:r.shot_qty,heat:h,rheat:x.heat_no,rdate:x.receipt_date,raw:x.item_code,age});
+        }
+      });
+    });
+    cl.forEach(r=>{const rm=((r.payload||{}).report_snapshot||{}).rawMaterials||[];rm.forEach(m=>use(m.heat_no||m.lot_no,(r.created_at||'').slice(0,10),'작업일보'));});
+    att.forEach(a=>{if(a.detach_type!=='wrong_attach'&&a.detach_type!=='wrong_receipt')use(a.heat_no,(a.attach_time||'').slice(0,10),'장착');});
+    inp.forEach(a=>{if(a.status!=='cancelled')use(a.heat_no,(a.input_time||'').slice(0,10),'투입');});
+    const td=today();
+    ms.forEach(m=>{const x=use(m.heat_no||m.lot_no,td,'장착중');if(x)x.mounted=true;});
+
+    // 상태 판정
+    R=rcv.map(x=>{
+      const age=days(x.receipt_date,td);
+      const c=CHECK[x.id];
+      const dup=((byT[x.tk]||[]).length>1&&evT[x.tk])||((byC[x.ck]||[]).length>1&&evC[x.ck]);
+      let s;
+      if(c&&c.s==='gone')s='gone';
+      else if(x.mounted)s='mnt';
+      else if(c&&c.s==='stock')s=age>=LONG_DAYS?'long':age>=SOON_DAYS?'soon':'ok';
+      else if(x.uses.length)s='used';
+      else if(dup)s='chk';
+      else if(x.receipt_date<DATA_START)s='chk';
+      else s=age>=LONG_DAYS?'long':age>=SOON_DAYS?'soon':'ok';
+      const last=x.uses.length?x.uses.reduce((a,b)=>a.d>b.d?a:b):null;
+      return {id:x.id,heat:x.heat_no,item:x.item_code,mat:x.material_type,vendor:x.vendor_name,rdate:x.receipt_date,kg:+x.net_weight||0,age,s,
+        why:s==='chk'?(dup?'중복 HEAT':'기록 이전 입고'):'',last,chk:c||null};
+    });
+    LONGUSE.sort((a,b)=>a.ymd<b.ymd?1:a.ymd>b.ymd?-1:0);
+    fillFilters();render();render2();
+    st.textContent='입고 코일 '+R.length.toLocaleString()+'건 · MES 생산실적 '+dp.length.toLocaleString()+'건 기준 · '+new Date().toTimeString().slice(0,5);
+  }catch(e){console.error(e);st.textContent='❌ '+e.message;}
+}
+
+function fillFilters(){
+  const opt=(id,vals)=>{const s=document.getElementById(id),v=s.value;s.innerHTML='<option value="">전체</option>'+vals.map(x=>`<option>${esc(x)}</option>`).join('');s.value=v;};
+  opt('fm',[...new Set(R.map(r=>r.mat).filter(Boolean))].sort());
+  opt('fv',[...new Set(R.map(r=>r.vendor).filter(Boolean))].sort());
+  opt('fd',[...new Set(R.map(r=>r.rdate.slice(0,7)))].sort().reverse());
+}
+
+const LABEL={long:['b-long','🔴 장기보관'],soon:['b-soon','🟠 임박'],ok:['b-ok','🟢 정상'],chk:['b-chk','🟣 실사 필요'],used:['b-used','투입 확인'],mnt:['b-mnt','장착중'],gone:['b-gone','소진(실사)']};
+const PRI={long:0,soon:1,chk:2,ok:3,mnt:4,used:5,gone:6};
+const GROUP={alert:['long','soon','chk'],stock:['long','soon','ok']};
+
+function rows1(){
+  const s=sumFilter||document.getElementById('fs').value, m=fm.value, v=fv.value, d=fd.value, q=fq.value.trim().toUpperCase();
+  return R.filter(r=>(s==='all'||(GROUP[s]?GROUP[s].includes(r.s):r.s===s))
+    &&(!m||r.mat===m)&&(!v||r.vendor===v)&&(!d||r.rdate.startsWith(d))
+    &&(!q||(r.heat+' '+r.item).toUpperCase().includes(q)))
+    .sort((a,b)=>(PRI[a.s]-PRI[b.s])||b.age-a.age||a.id-b.id);
+}
+
+function render(){
+  const cnt=k=>R.filter(r=>r.s===k), kg=a=>a.reduce((s,r)=>s+r.kg,0);
+  const cards=[['long','🔴 장기보관 90일+'],['soon','🟠 임박 60~89일'],['chk','🟣 실사 필요'],['ok','🟢 정상 재고'],['used','투입 확인'],['gone','소진(실사)']];
+  document.getElementById('sum').innerHTML=cards.map(([k,l])=>{const a=cnt(k);return `<div class="${sumFilter===k?'on':''}" onclick="sumClick('${k}')"><b>${a.length.toLocaleString()}<small>${(kg(a)/1000).toFixed(1)}톤</small></b><span>${l}</span></div>`;}).join('');
+  const list=rows1();
+  const t=document.getElementById('tbl');
+  if(!list.length){t.innerHTML='<tr><td class="empty">해당 코일이 없습니다</td></tr>';updSel();return;}
+  const shown=list.slice(0,1500);
+  t.innerHTML='<tr><th class="ck c"><input type="checkbox" onclick="selAll(this.checked)"></th><th>상태</th><th>경과일</th><th>입고일</th><th>HEAT(코일)</th><th>품목</th><th>재질</th><th>업체</th><th class="r">중량(kg)</th><th>최근 투입</th><th>실사</th></tr>'+
+    shown.map(r=>{const [c,l]=LABEL[r.s];return `<tr class="${sel.has(r.id)?'sel':''}"><td class="ck c"><input type="checkbox" ${sel.has(r.id)?'checked':''} onclick="tg(${r.id},this.checked)"></td>
+    <td><span class="b ${c}">${l}</span>${r.why?`<span class="tag">${r.why}</span>`:''}</td>
+    <td class="r" style="${r.age>=LONG_DAYS&&['long','chk','soon','ok'].includes(r.s)?'color:#b91c1c;font-weight:800':''}">${r.age}일</td>
+    <td>${esc(r.rdate)}</td><td><b>${esc(r.heat)}</b></td><td>${esc(r.item)}</td><td>${esc(r.mat)}</td><td>${esc(r.vendor)}</td><td class="r">${fmt(r.kg)}</td>
+    <td>${r.last?esc(r.last.d)+' <span style="color:#64748b">'+esc(r.last.src)+'</span>':'-'}</td>
+    <td style="font-size:11px;color:#475569">${r.chk?(r.chk.s==='stock'?'재고 있음':'재고 없음')+' · '+esc(r.chk.by||'')+' '+esc((r.chk.at||'').slice(5,10)):''}</td></tr>`;}).join('')+
+    (list.length>shown.length?`<tr><td colspan="11" class="empty">${list.length-shown.length}건 더 있음 — 필터로 좁혀 보세요</td></tr>`:'');
+  updSel();
+}
+function sumClick(k){sumFilter=sumFilter===k?'':k;render();}
+function tg(id,on){on?sel.add(id):sel.delete(id);render();}
+function selAll(on){rows1().slice(0,1500).forEach(r=>on?sel.add(r.id):sel.delete(r.id));render();}
+function updSel(){document.getElementById('selInfo').textContent='선택 '+sel.size+'건';}
+
+async function mark(s){
+  if(!sel.size){toast('코일을 먼저 선택하세요');return;}
+  if(s!=='clear'&&!me()){toast('확인자 이름을 입력하세요');document.getElementById('me').focus();return;}
+  const msg={stock:'재고 있음 (창고에 실물 있음)',gone:'재고 없음 (이미 소진 또는 오등록)',clear:'실사 결과 지우기'}[s];
+  if(!confirm(`선택한 ${sel.size}건을 '${msg}'(으)로 처리할까요?`))return;
+  try{
+    const cur=await kvGet(KV_CHECK);   // 다른 기기 입력분 보존
+    const at=new Date().toISOString();
+    sel.forEach(id=>{if(s==='clear')delete cur[id];else cur[id]={s,by:me(),at};});
+    await kvPut(KV_CHECK,cur);
+    toast('✅ '+sel.size+'건 저장');sel.clear();await load();
+  }catch(e){alert(e.message);}
+}
+
+/* ---------- 탭2: 장기보관 소재 투입 생산 ---------- */
+const visKey=r=>r.ymd+'|'+r.mc+'|'+r.item+'|'+r.heat;
+function rows2(){
+  const a=g1.value,b=g2.value,k=gk.value,q=gq.value.trim().toUpperCase();
+  return LONGUSE.filter(r=>(!a||r.ymd>=a)&&(!b||r.ymd<=b)
+    &&(!k||(k==='todo')===!VIS[visKey(r)])
+    &&(!q||(r.item+' '+r.name+' '+r.heat+' '+r.mc+' '+(MACH[r.mc]||'')).toUpperCase().includes(q)));
+}
+function render2(){
+  const all=LONGUSE.filter(r=>(!g1.value||r.ymd>=g1.value)&&(!g2.value||r.ymd<=g2.value));
+  const done=all.filter(r=>VIS[visKey(r)]), ng=done.filter(r=>VIS[visKey(r)].res==='NG');
+  document.getElementById('sum2').innerHTML=[[all.length,'장기보관 소재 투입 생산'],[all.length-done.length,'외관검사 미확인'],[done.length,'확인 완료'],[ng.length,'발청·이상 (NG)']]
+    .map(([n,l])=>`<div><b>${n}</b><span>${l}</span></div>`).join('');
+  const list=rows2(),t=document.getElementById('tbl2');
+  if(!list.length){t.innerHTML='<tr><td class="empty">해당 생산 실적이 없습니다</td></tr>';return;}
+  t.innerHTML='<tr><th>생산일</th><th>호기</th><th>품번</th><th>품명</th><th>금형</th><th class="r">타발수</th><th>사용 코일</th><th>입고일</th><th>경과일</th><th>외관검사</th></tr>'+
+    list.map(r=>{const v=VIS[visKey(r)],k=esc(visKey(r)).replace(/'/g,'&#39;');
+      return `<tr><td>${esc(r.ymd)}</td><td>${esc(MACH[r.mc]||r.mc)}</td><td>${esc(r.item)}</td><td>${esc(r.name)}</td><td>${esc(r.mold)}</td><td class="r">${fmt(r.shot)}</td>
+      <td><b>${esc(r.heat)}</b><div style="font-size:11px;color:#64748b">${esc(r.raw)}</div></td><td>${esc(r.rdate)}</td><td class="r" style="color:#b91c1c;font-weight:800">${r.age}일</td>
+      <td>${v?`<span class="${v.res==='NG'?'vis-ng':'vis-ok'}">${v.res==='NG'?'❌ NG':'✅ OK'}</span> <span style="font-size:11px;color:#64748b">${esc(v.by)} ${esc((v.at||'').slice(5,10))}${v.memo?' · '+esc(v.memo):''}</span> <a href="#" onclick="setVis('${k}','');return false" style="font-size:11px">취소</a>`
+        :`<button onclick="setVis('${k}','OK')" style="font-size:12px;padding:2px 8px;border:1px solid #15803d;background:#15803d;color:#fff;border-radius:5px;cursor:pointer">OK</button> <button onclick="setVis('${k}','NG')" style="font-size:12px;padding:2px 8px;border:1px solid #b91c1c;background:#fff;color:#b91c1c;border-radius:5px;cursor:pointer">NG</button>`}</td></tr>`;}).join('');
+}
+async function setVis(key,res){
+  if(res&&!me()){toast('확인자 이름을 입력하세요');document.getElementById('me').focus();return;}
+  let memo='';
+  if(res==='NG'){memo=prompt('발청·이상 내용 (조치 포함)','');if(memo===null)return;}
+  try{
+    const cur=await kvGet(KV_VIS);
+    if(res)cur[key]={res,by:me(),at:new Date().toISOString(),memo};else delete cur[key];
+    await kvPut(KV_VIS,cur);VIS=cur;render2();toast(res?'✅ 저장':'취소됨');
+  }catch(e){alert(e.message);}
+}
+
+/* ---------- 엑셀 ---------- */
+function xls(){
+  const list=rows1();
+  const ws=XLSX.utils.json_to_sheet(list.map(r=>({상태:LABEL[r.s][1].replace(/^\S+\s/,''),구분:r.why,경과일:r.age,입고일:r.rdate,HEAT:r.heat,품목:r.item,재질:r.mat,업체:r.vendor,'중량(kg)':r.kg,최근투입:r.last?r.last.d:'',투입근거:r.last?r.last.src:'',실사:r.chk?(r.chk.s==='stock'?'재고 있음':'재고 없음'):'',실사자:r.chk?r.chk.by:'',실사일:r.chk?(r.chk.at||'').slice(0,10):''})));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'장기보관');XLSX.writeFile(wb,'장기보관소재_'+today()+'.xlsx');
+}
+function xls2(){
+  const ws=XLSX.utils.json_to_sheet(rows2().map(r=>{const v=VIS[visKey(r)]||{};return {생산일:r.ymd,호기:MACH[r.mc]||r.mc,품번:r.item,품명:r.name,금형:r.mold,타발수:r.shot,사용코일:r.heat,원소재:r.raw,입고일:r.rdate,경과일:r.age,외관검사:v.res||'미확인',확인자:v.by||'',확인일:(v.at||'').slice(0,10),내용:v.memo||''};}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'장기보관소재 생산');XLSX.writeFile(wb,'장기보관소재_생산_외관검사_'+today()+'.xlsx');
+}
+
+function tab(n){
+  [1,2].forEach(i=>{document.getElementById('p'+i).style.display=i===n?'':'none';document.getElementById('t'+i).classList.toggle('on',i===n);});
+}
+
+document.getElementById('me').value=localStorage.getItem('ls_user')||'';
+(function(){const d=new Date();d.setDate(d.getDate()-30);g1.value=d.toISOString().slice(0,10);g2.value=today();})();
+if(/[?&]tab=2/.test(location.search))tab(2);
+load();
+</script>
+</body>
+</html>

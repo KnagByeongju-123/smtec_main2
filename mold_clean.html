@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=7"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>금형 세척관리 v1.0</title>
+<!-- SQ 4_2 금형 세척관리 — MES 누적 타발수 기준 세척주기(양산 100만타 / AS 50만타) 도달 자동 판정 · 80% 도달 사전 계획
+     타발수: daily_production.shot_qty (금형코드별 일별) · 세척 이력/구분/기준: kv_store 'mold_clean_v1' {금형:{cls:'양산'|'AS',limit:null|숫자,hist:[{d,by,memo,shots,at}]}}
+     세척일 당일 생산분은 세척 전으로 보고, 세척일 다음날부터 다시 누적 -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Noto Sans KR','맑은 고딕',sans-serif;background:#f1f5f9;color:#0f172a;font-size:13px;padding-bottom:30px}
+.hdr{background:linear-gradient(135deg,#0e7490,#164e63);color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hdr h1{font-size:18px;font-weight:800}
+.hdr .sub{font-size:12px;opacity:.9}
+.hdr .me{margin-left:auto;font-size:12px;display:flex;gap:6px;align-items:center}
+.hdr .me input{font-size:12px;padding:3px 6px;border-radius:6px;border:0;width:90px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px}
+.bar input,.bar select{font-size:13px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
+.bar button{font-size:13px;padding:5px 12px;border-radius:6px;border:1px solid #0e7490;background:#0e7490;color:#fff;cursor:pointer}
+.bar button.w{background:#fff;color:#0e7490}
+.sum{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:0 16px}
+.sum div{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer}
+.sum div.on{outline:2px solid #0e7490}
+.sum b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.sum span{font-size:11.5px;color:#64748b}
+.wrap{padding:10px 16px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:12px;min-width:1150px}
+th,td{border:1px solid #e2e8f0;padding:5px 6px;text-align:left;vertical-align:middle}
+th{background:#cffafe;position:sticky;top:0;white-space:nowrap}
+td.c{text-align:center}td.r{text-align:right;font-variant-numeric:tabular-nums}
+.b{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:800;white-space:nowrap}
+.b-over{background:#fee2e2;color:#b91c1c}.b-plan{background:#ffedd5;color:#c2410c}.b-ok{background:#dcfce7;color:#15803d}
+.tag{font-size:10.5px;color:#6d28d9;display:block}
+.bar-g{position:relative;height:14px;background:#e2e8f0;border-radius:7px;min-width:110px;overflow:hidden}
+.bar-g i{position:absolute;left:0;top:0;bottom:0;border-radius:7px}
+.bar-g em{position:absolute;inset:0;font-size:10.5px;font-style:normal;font-weight:800;text-align:center;line-height:14px;color:#0f172a}
+.bar-g s{position:absolute;left:80%;top:0;bottom:0;border-left:1.5px dashed #c2410c}
+.btn{font-size:11.5px;padding:2px 8px;border-radius:5px;cursor:pointer;border:1px solid #0e7490;background:#0e7490;color:#fff;white-space:nowrap}
+.btn.w{background:#fff;color:#0e7490}
+.mnt{font-size:10.5px;color:#1d4ed8;font-weight:700}
+.empty{padding:30px;text-align:center;color:#64748b}
+.note{padding:0 16px;font-size:11.5px;color:#64748b;line-height:1.6}
+.dlg{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:8}
+.dlg>div{background:#fff;border-radius:12px;padding:16px 18px;width:min(440px,92vw);max-height:86vh;overflow:auto}
+.dlg h3{font-size:15px;margin-bottom:10px}
+.dlg label{display:block;font-size:12px;color:#475569;margin:8px 0 3px}
+.dlg input,.dlg select,.dlg textarea{width:100%;font-size:13px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px}
+.dlg .ft{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.dlg .ft button{font-size:13px;padding:6px 14px;border-radius:6px;border:1px solid #0e7490;background:#0e7490;color:#fff;cursor:pointer}
+.dlg .ft button.w{background:#fff;color:#0e7490}
+.hist td,.hist th{font-size:12px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;display:none;z-index:9}
+.ptitle{display:none}
+@media (max-width:800px){.sum{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media print{.bar,.hdr,.note,.noprint{display:none!important}.ptitle{display:block;padding:10px 16px;font-size:16px;font-weight:800}.wrap{overflow:visible}table{min-width:0}th{position:static}.sum{display:none}}
+</style>
+</head>
+<body>
+<div class="hdr">
+  <div><h1>🧽 금형 세척관리</h1><div class="sub">MES 누적 타발수 기준 세척주기 자동 판정 · 80% 도달 시 사전 세척계획 (SQ 4_2)</div></div>
+  <div class="me">작업자 <input id="me" placeholder="이름" onchange="localStorage.setItem('ls_user',this.value.trim())"></div>
+</div>
+<div class="bar">
+  <label>상태 <select id="fs" onchange="sumF='';render()">
+    <option value="act">⚠️ 조치 대상 (초과·계획)</option>
+    <option value="">전체</option>
+    <option value="over">🔴 세척 초과 (100%+)</option>
+    <option value="plan">🟠 세척 계획 (80%+)</option>
+    <option value="ok">🟢 정상</option>
+  </select></label>
+  <label>구분 <select id="fc" onchange="render()"><option value="">전체</option><option>양산</option><option>AS</option></select></label>
+  <label>검색 <input id="fq" placeholder="금형 · 품번 · 품명" size="14" oninput="render()"></label>
+  <label><input type="checkbox" id="fa" checked onchange="render()"> 최근 90일 사용 금형만</label>
+  <button onclick="load()">🔄 새로고침</button>
+  <button class="w" onclick="xls()">📥 엑셀</button>
+  <button class="w" onclick="window.print()">🖨️ 세척 계획표 인쇄</button>
+  <span id="st" style="color:#64748b;font-size:12px"></span>
+</div>
+<div class="sum" id="sum"></div>
+<div class="ptitle" id="ptitle"></div>
+<div class="wrap"><table id="tbl"></table></div>
+<div class="note">
+  · <b>세척 기준</b>: 양산 금형 1,000,000타 / AS 금형 500,000타 (금형별로 '설정'에서 구분·기준 변경 가능) · 80% 도달 = 🟠 세척 계획 수립, 100% 도달 = 🔴 세척 초과<br>
+  · <b>누적 타발수</b>: MES 일별 생산실적의 금형별 타발수(SHOT) 합계. 최근 세척일 다음날부터 다시 누적합니다 (세척일 당일 생산분은 세척 전으로 봄).<br>
+  · <b>예상 도달일</b>: 최근 30일 일평균 타발수로 계산 · 세척 이력이 없는 금형은 MES 생산실적 수집 시작일(<span id="ds"></span>)부터 누적되므로, 실제 최근 세척일을 아는 금형은 '세척 등록'으로 날짜를 입력하세요.
+</div>
+
+<div class="dlg" id="dClean"><div>
+  <h3>🧽 세척 등록 — <span id="cMold"></span></h3>
+  <label>세척일</label><input type="date" id="cDate">
+  <label>작업자</label><input id="cBy">
+  <label>내용 (세척 방법 · 발견 사항)</label><textarea id="cMemo" rows="3" placeholder="예) 초음파 세척, 방청유 도포 / 다이 R부 유분 과다"></textarea>
+  <div id="cInfo" style="font-size:12px;color:#475569;margin-top:8px"></div>
+  <div class="ft"><button class="w" onclick="closeDlg()">취소</button><button onclick="saveClean()">저장</button></div>
+</div></div>
+
+<div class="dlg" id="dSet"><div>
+  <h3>⚙️ 세척 기준 설정 — <span id="sMold"></span></h3>
+  <label>구분</label><select id="sCls"><option>양산</option><option>AS</option></select>
+  <label>개별 기준 타발수 (비우면 구분 기본값: 양산 1,000,000 / AS 500,000)</label><input type="number" id="sLimit" min="1000" step="1000" placeholder="기본값 사용">
+  <div class="ft"><button class="w" onclick="closeDlg()">취소</button><button onclick="saveSet()">저장</button></div>
+</div></div>
+
+<div class="dlg" id="dHist"><div>
+  <h3>📜 세척 이력 — <span id="hMold"></span></h3>
+  <div id="hBody"></div>
+  <div class="ft"><button class="w" onclick="closeDlg()">닫기</button></div>
+</div></div>
+<div id="toast"></div>
+
+<script>
+const SB_URL='https://omngtyewdaqpphnzeate.supabase.co';
+const SB_KEY='sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D';
+const H={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY};
+const KV='mold_clean_v1';
+const LIMIT_DEF={'양산':1000000,'AS':500000}, PLAN_PCT=80, AVG_DAYS=30, ACTIVE_DAYS=90;
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>(Math.round(n||0)).toLocaleString('ko-KR');
+function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function today(){return ymd(new Date());}
+function addDays(s,n){const d=new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10));d.setDate(d.getDate()+n);return ymd(d);}
+function days(a,b){return Math.round((Date.UTC(+b.slice(0,4),+b.slice(5,7)-1,+b.slice(8,10))-Date.UTC(+a.slice(0,4),+a.slice(5,7)-1,+a.slice(8,10)))/864e5);}
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>t.style.display='none',2600);}
+function me(){return (document.getElementById('me').value||'').trim();}
+
+async function getAll(path){
+  const out=[];let off=0;
+  for(;;){
+    const r=await fetch(SB_URL+'/rest/v1/'+path+'&limit=1000&offset='+off,{headers:H});
+    if(!r.ok)throw new Error(path.split('?')[0]+' 조회 실패 HTTP '+r.status);
+    const j=await r.json();out.push(...j);
+    if(j.length<1000)return out;off+=1000;
+  }
+}
+async function kvGet(){
+  const r=await fetch(SB_URL+'/rest/v1/kv_store?key=eq.'+KV+'&select=value',{headers:H});
+  if(!r.ok)throw new Error('세척 이력 조회 실패 HTTP '+r.status);
+  const j=await r.json();return (j[0]&&j[0].value)||{};
+}
+async function kvPut(value){
+  const h=Object.assign({'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},H);
+  const r=await fetch(SB_URL+'/rest/v1/kv_store?on_conflict=key',{method:'POST',headers:h,body:JSON.stringify({key:KV,value})});
+  if(!r.ok)throw new Error('저장 실패 HTTP '+r.status+' '+(await r.text()).slice(0,120));
+}
+// 다른 기기 입력분을 지우지 않도록: 최신값을 받아 해당 금형만 고쳐서 저장
+async function updateMold(mold,fn){
+  const cur=await kvGet();
+  const m=cur[mold]||{cls:'양산',limit:null,hist:[]};
+  if(!Array.isArray(m.hist))m.hist=[];
+  fn(m);cur[mold]=m;
+  await kvPut(cur);KVD=cur;
+}
+
+let DP=[], KVD={}, MM={}, MNT={}, DATA_START='', ROWS=[], sumF='', curMold='';
+
+async function load(){
+  const st=document.getElementById('st');st.textContent='조회중...';
+  try{
+    const [dp,mm,ms,kv]=await Promise.all([
+      getAll('daily_production?select=ymd,machine_code,item_code,item_name,mold_code,shot_qty&order=ymd'),
+      getAll('mold_master?select=pn,mn,loc,rack&order=mn').catch(()=>[]),
+      getAll('machine_status?select=machine_code,machine_name,current_mold&order=machine_code').catch(()=>[]),
+      kvGet()
+    ]);
+    DP=dp.filter(r=>r.mold_code);KVD=kv;
+    MM={};mm.forEach(m=>{if(m.mn&&!MM[m.mn])MM[m.mn]=m;});
+    MNT={};ms.forEach(m=>{if(m.current_mold)MNT[m.current_mold]=m.machine_name||m.machine_code;});
+    DATA_START=DP.length?DP[0].ymd:today();
+    document.getElementById('ds').textContent=DATA_START;
+    calc();render();
+    st.textContent='MES 생산실적 '+DP.length.toLocaleString()+'건 · 금형 '+ROWS.length+'개 · '+new Date().toTimeString().slice(0,5);
+  }catch(e){console.error(e);st.textContent='❌ '+e.message;}
+}
+
+function lastClean(m){return (m&&m.hist||[]).reduce((a,h)=>!a||h.d>a?h.d:a,'');}
+function shotsBetween(mold,after,upto){   // after < ymd <= upto
+  let s=0;for(const r of DP)if(r.mold_code===mold&&(!after||r.ymd>after)&&(!upto||r.ymd<=upto))s+=+r.shot_qty||0;return s;
+}
+
+function calc(){
+  const td=today(), from30=addDays(td,-AVG_DAYS);
+  const by={};
+  DP.forEach(r=>{(by[r.mold_code]=by[r.mold_code]||[]).push(r);});
+  Object.keys(KVD).forEach(k=>{if(!by[k])by[k]=[];});
+  ROWS=Object.entries(by).map(([mold,list])=>{
+    const k=KVD[mold]||{}, cls=k.cls||'양산', limit=+k.limit||LIMIT_DEF[cls]||LIMIT_DEF['양산'];
+    const lc=lastClean(k);
+    let since=0,s30=0,last=null;
+    list.forEach(r=>{const q=+r.shot_qty||0;if(!lc||r.ymd>lc)since+=q;if(r.ymd>from30)s30+=q;if(!last||r.ymd>=last.ymd)last=r;});
+    const avg=s30/AVG_DAYS, pct=since/limit*100, remain=limit-since;
+    const eta=remain<=0?'도달':avg>0?addDays(td,Math.ceil(remain/avg)):'';
+    const st=pct>=100?'over':pct>=PLAN_PCT?'plan':'ok';
+    const planDay=pct>=PLAN_PCT?'':avg>0?addDays(td,Math.ceil((limit*PLAN_PCT/100-since)/avg)):'';
+    const mm=MM[mold]||{};
+    return {mold,cls,limit,custom:!!k.limit,lc,since,pct,avg,eta,planDay,st,last,pn:mm.pn||'',loc:[mm.loc,mm.rack].filter(Boolean).join(' '),
+      mnt:MNT[mold]||'',nHist:(k.hist||[]).length,active:last&&days(last.ymd,td)<=ACTIVE_DAYS};
+  }).sort((a,b)=>b.pct-a.pct);
+}
+
+const LB={over:['b-over','🔴 세척 초과'],plan:['b-plan','🟠 세척 계획'],ok:['b-ok','🟢 정상']};
+function rows(){
+  const s=sumF||fs.value,c=fc.value,q=fq.value.trim().toUpperCase(),a=fa.checked;
+  return ROWS.filter(r=>(s==='act'?r.st!=='ok':s==='soon'?(r.st==='ok'&&r.planDay&&r.planDay<=addDays(today(),30)):s==='nohist'?!r.lc:(!s||r.st===s))
+    &&(!c||r.cls===c)&&(!a||r.active)
+    &&(!q||(r.mold+' '+r.pn+' '+(r.last?r.last.item_code+' '+r.last.item_name:'')).toUpperCase().includes(q)));
+}
+function render(){
+  const act=ROWS.filter(r=>r.active);
+  const soon=act.filter(r=>r.st==='ok'&&r.planDay&&r.planDay<=addDays(today(),30));
+  const cards=[['over','🔴 세척 초과',act.filter(r=>r.st==='over').length],['plan','🟠 세척 계획 (80%+)',act.filter(r=>r.st==='plan').length],
+    ['soon','⏰ 30일 내 80% 도달 예정',soon.length],['ok','🟢 정상',act.filter(r=>r.st==='ok').length],['nohist','세척 이력 미등록',act.filter(r=>!r.lc).length]];
+  document.getElementById('sum').innerHTML=cards.map(([k,l,n])=>`<div class="${sumF===k?'on':''}" onclick="sumF=sumF==='${k}'?'':'${k}';render()"><b>${n}</b><span>${l}</span></div>`).join('');
+  document.getElementById('ptitle').textContent='금형 세척 계획표 · '+today()+' · 기준: 양산 100만타 / AS 50만타 (80% 도달 시 계획)';
+  const list=rows(),t=document.getElementById('tbl');
+  if(!list.length){t.innerHTML='<tr><td class="empty">해당 금형이 없습니다</td></tr>';return;}
+  t.innerHTML='<tr><th>상태</th><th>금형</th><th>품번 · 품명</th><th>구분</th><th class="r">세척 기준</th><th class="r">누적 타발수</th><th>도달률</th><th class="r">일평균(30일)</th><th>80% 도달 예정</th><th>기준 도달 예정</th><th>최근 세척일</th><th>최근 생산</th><th>보관 위치</th><th class="noprint"></th></tr>'+
+    list.map(r=>{const [c,l]=LB[r.st],p=Math.min(r.pct,100),col=r.st==='over'?'#ef4444':r.st==='plan'?'#f97316':'#22c55e',m=esc(r.mold).replace(/'/g,'&#39;');
+      return `<tr><td><span class="b ${c}">${l}</span></td>
+      <td><b>${esc(r.mold)}</b>${r.mnt?`<span class="mnt"> · ${esc(r.mnt)} 장착중</span>`:''}</td>
+      <td>${esc(r.last?r.last.item_code:r.pn)}<div style="font-size:11px;color:#64748b">${esc(r.last?r.last.item_name:'')}</div></td>
+      <td class="c">${esc(r.cls)}</td><td class="r">${fmt(r.limit)}${r.custom?'<span class="tag">개별</span>':''}</td>
+      <td class="r"><b>${fmt(r.since)}</b></td>
+      <td><div class="bar-g"><i style="width:${p}%;background:${col}"></i><s></s><em>${r.pct.toFixed(1)}%</em></div></td>
+      <td class="r">${fmt(r.avg)}</td>
+      <td>${r.st==='ok'?esc(r.planDay||'-'):'<b style="color:#c2410c">도달</b>'}</td>
+      <td>${r.eta==='도달'?'<b style="color:#b91c1c">도달</b>':esc(r.eta||'-')}</td>
+      <td>${r.lc?esc(r.lc):'<span style="color:#6d28d9;font-size:11px">미등록 ('+esc(DATA_START.slice(5))+'~ 누적)</span>'}</td>
+      <td>${r.last?esc(r.last.ymd):'-'}</td><td>${esc(r.loc)}</td>
+      <td class="noprint"><button class="btn" onclick="openClean('${m}')">세척 등록</button> <button class="btn w" onclick="openSet('${m}')">설정</button>${r.nHist?` <button class="btn w" onclick="openHist('${m}')">이력 ${r.nHist}</button>`:''}</td></tr>`;}).join('');
+}
+
+/* ---------- 세척 등록 ---------- */
+function closeDlg(){document.querySelectorAll('.dlg').forEach(d=>d.style.display='none');}
+function openClean(mold){
+  curMold=mold;
+  document.getElementById('cMold').textContent=mold;
+  document.getElementById('cDate').value=today();
+  document.getElementById('cBy').value=me();
+  document.getElementById('cMemo').value='';
+  const r=ROWS.find(x=>x.mold===mold);
+  document.getElementById('cInfo').innerHTML=r?`현재 누적 ${fmt(r.since)}타 / 기준 ${fmt(r.limit)}타 (${r.pct.toFixed(1)}%) · 저장하면 세척일 다음날부터 0타로 다시 누적합니다.`:'';
+  document.getElementById('dClean').style.display='flex';
+}
+async function saveClean(){
+  const d=document.getElementById('cDate').value, by=document.getElementById('cBy').value.trim(), memo=document.getElementById('cMemo').value.trim();
+  if(!d){toast('세척일을 입력하세요');return;}
+  if(d>today()){toast('미래 날짜는 등록할 수 없습니다');return;}
+  if(!by){toast('작업자 이름을 입력하세요');return;}
+  localStorage.setItem('ls_user',by);document.getElementById('me').value=by;
+  try{
+    await updateMold(curMold,m=>{
+      const prev=m.hist.filter(h=>h.d<d).reduce((a,h)=>!a||h.d>a?h.d:a,'');
+      m.hist.push({d,by,memo,shots:shotsBetween(curMold,prev,d),at:new Date().toISOString()});
+      m.hist.sort((a,b)=>a.d<b.d?-1:1);
+    });
+    closeDlg();calc();render();toast('✅ '+curMold+' 세척 등록');
+  }catch(e){alert(e.message);}
+}
+
+/* ---------- 기준 설정 ---------- */
+function openSet(mold){
+  curMold=mold;const k=KVD[mold]||{};
+  document.getElementById('sMold').textContent=mold;
+  document.getElementById('sCls').value=k.cls||'양산';
+  document.getElementById('sLimit').value=k.limit||'';
+  document.getElementById('dSet').style.display='flex';
+}
+async function saveSet(){
+  const cls=document.getElementById('sCls').value, v=document.getElementById('sLimit').value.trim();
+  const limit=v?Math.round(+v):null;
+  if(v&&!(limit>=1000)){toast('기준 타발수는 1,000 이상');return;}
+  try{await updateMold(curMold,m=>{m.cls=cls;m.limit=limit;m.setBy=me();m.setAt=new Date().toISOString();});closeDlg();calc();render();toast('✅ 기준 저장');}
+  catch(e){alert(e.message);}
+}
+
+/* ---------- 이력 ---------- */
+function openHist(mold){
+  curMold=mold;const h=((KVD[mold]||{}).hist||[]).slice().sort((a,b)=>a.d<b.d?1:-1);
+  document.getElementById('hMold').textContent=mold;
+  document.getElementById('hBody').innerHTML=h.length?'<table class="hist" style="min-width:0"><tr><th>세척일</th><th>작업자</th><th class="r">세척 전 누적</th><th>내용</th><th></th></tr>'+
+    h.map(x=>`<tr><td>${esc(x.d)}</td><td>${esc(x.by)}</td><td class="r">${fmt(x.shots)}</td><td>${esc(x.memo)}</td><td><a href="#" onclick="delHist('${esc(x.at)}');return false" style="font-size:11px;color:#b91c1c">삭제</a></td></tr>`).join('')+'</table>':'<div class="empty">이력 없음</div>';
+  document.getElementById('dHist').style.display='flex';
+}
+async function delHist(at){
+  if(!confirm('이 세척 이력을 삭제할까요?'))return;
+  try{await updateMold(curMold,m=>{m.hist=m.hist.filter(h=>h.at!==at);});calc();render();openHist(curMold);toast('삭제됨');}
+  catch(e){alert(e.message);}
+}
+
+/* ---------- 엑셀 ---------- */
+function xls(){
+  const ws=XLSX.utils.json_to_sheet(rows().map(r=>({상태:LB[r.st][1].replace(/^\S+\s/,''),금형:r.mold,품번:r.last?r.last.item_code:r.pn,품명:r.last?r.last.item_name:'',구분:r.cls,세척기준:r.limit,누적타발수:r.since,'도달률(%)':+r.pct.toFixed(1),'일평균(30일)':Math.round(r.avg),'80%도달예정':r.st==='ok'?r.planDay:'도달',기준도달예정:r.eta,최근세척일:r.lc||'미등록',최근생산:r.last?r.last.ymd:'',장착:r.mnt,보관위치:r.loc})));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'금형세척');XLSX.writeFile(wb,'금형세척관리_'+today()+'.xlsx');
+}
+
+document.getElementById('me').value=localStorage.getItem('ls_user')||'';
+document.querySelectorAll('.dlg').forEach(d=>d.addEventListener('click',e=>{if(e.target===d)closeDlg();}));
+load();
+</script>
+</body>
+</html>
