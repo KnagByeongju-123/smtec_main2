@@ -153,7 +153,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 
 <div class="hdr">
   <div>
-    <h1>📋 소재 수입검사 시스템 v4.4</h1>
+    <h1>📋 소재 수입검사 시스템 v4.5</h1>
     <div class="sub">(주)태진다이텍 · 품질관리팀 · 그룹 자동 통합 (공급자+재질+두께+폭)</div>
   </div>
   <div class="user-info" id="userInfoBar">검사자: <b id="loginUser">로그인 필요</b></div>
@@ -1104,14 +1104,135 @@ function millsheetDlName(m){
   const ext = (m.path.match(/\.[a-z0-9]+$/i)||['.pdf'])[0];
   return ('밀시트_' + m.supplier + '_' + (m.heat||m.lot) + ext).replace(/[\\/:*?"<>|\s]+/g,'_');
 }
+/* [v4.5] 밀시트가 여러 개면 PDF 한 파일로 통합 (보기·다운로드 모두) */
+const _msCache = new Map();   /* 검사건 idx → 통합 대상 목록 (onclick 용) */
 function millsheetDoneBtns(d){
   const ms = millsheetsOfInsp(d);
   if(!ms.length) return '';
-  return ms.map((m,i) => {
-    const p = m.path.replace(/'/g,"\\'"), n = millsheetDlName(m).replace(/'/g,"\\'");
-    return `<span class="ms-pair"><button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="openMillsheet('${p}')" title="밀시트 보기 ${escH(m.name)}">📎 밀시트${ms.length>1?(i+1):''}</button>`
+  const idx = inspections.indexOf(d);
+  _msCache.set(idx, ms);
+  if(ms.length === 1){
+    const m = ms[0], p = m.path.replace(/'/g,"\\'"), n = millsheetDlName(m).replace(/'/g,"\\'");
+    return `<span class="ms-pair"><button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="openMillsheet('${p}')" title="밀시트 보기 ${escH(m.name)}">📎 밀시트</button>`
          + `<button class="btn btn-sm" style="background:#e0f2fe;color:#0369a1;border:1px solid #0ea5e9" onclick="openMillsheet('${p}','${n}')" title="밀시트 다운로드">⬇</button></span>`;
-  }).join('');
+  }
+  const tip = escH(ms.map((m,i) => (i+1) + '. ' + (m.heat||m.lot||m.name)).join('\n'));
+  return `<span class="ms-pair"><button class="btn btn-sm" style="background:#0ea5e9;color:#fff" onclick="openMergedMillsheet(${idx})" title="밀시트 ${ms.length}개를 한 파일(PDF)로 통합해 보기\n${tip}">📎 밀시트 (${ms.length}건 통합)</button>`
+       + `<button class="btn btn-sm" style="background:#e0f2fe;color:#0369a1;border:1px solid #0ea5e9" onclick="openMergedMillsheet(${idx},true)" title="통합 PDF 다운로드">⬇</button></span>`;
+}
+
+const PDF_LIB = ['https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
+                 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'];
+function loadPdfLib(){
+  if(window.PDFLib) return Promise.resolve();
+  return PDF_LIB.reduce((chain,url)=>chain.catch(()=>new Promise((ok,ng)=>{
+    const el=document.createElement('script');
+    el.src=url; el.onload=()=>window.PDFLib?ok():ng(); el.onerror=ng;
+    document.head.appendChild(el);
+  })), Promise.reject()).catch(() => { throw new Error('PDF 통합 라이브러리를 불러오지 못했습니다 (인터넷/방화벽 확인: cdn.jsdelivr.net, cdnjs.cloudflare.com)'); });
+}
+/* 암호화·손상(업로드 중 잘림 등) PDF 는 pdf-lib 로 복사하면 깨짐 → pdf.js 로 페이지를 그림으로 그려 넣는다 */
+const PDFJS_VER = '3.11.174';
+const PDFJS_BASES = ['https://cdnjs.cloudflare.com/ajax/libs/pdf.js/' + PDFJS_VER + '/',
+                     'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + PDFJS_VER + '/build/'];
+function loadPdfJs(){
+  if(window.pdfjsLib) return Promise.resolve();
+  return PDFJS_BASES.reduce((chain,base)=>chain.catch(()=>new Promise((ok,ng)=>{
+    const el=document.createElement('script');
+    el.src=base + 'pdf.min.js';
+    el.onload=()=>{ if(!window.pdfjsLib) return ng(); window.pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js'; ok(); };
+    el.onerror=ng;
+    document.head.appendChild(el);
+  })), Promise.reject()).catch(() => { throw new Error('PDF 읽기 라이브러리를 불러오지 못했습니다 (cdnjs.cloudflare.com, cdn.jsdelivr.net)'); });
+}
+async function addPdfAsImages(out, bytes){
+  await loadPdfJs();
+  const doc = await window.pdfjsLib.getDocument({ data: bytes.slice(), stopAtErrors: false }).promise;
+  for(let i = 1; i <= doc.numPages; i++){
+    const page = await doc.getPage(i);
+    const vp1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: 2 });   /* 약 144dpi — 인쇄·판독용 */
+    const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
+    await page.render({ canvasContext: g, viewport: vp }).promise;
+    const jpg = await new Promise((ok,ng)=>c.toBlob(b=>b?b.arrayBuffer().then(a=>ok(new Uint8Array(a))):ng(new Error('페이지 변환 실패')),'image/jpeg',0.9));
+    const im = await out.embedJpg(jpg);
+    out.addPage([vp1.width, vp1.height]).drawImage(im, { x:0, y:0, width:vp1.width, height:vp1.height });
+  }
+  await doc.destroy();
+}
+async function fetchMillsheetBytes(path){
+  const res = await fetch(SB_URL + '/storage/v1/object/sign/millsheet/' + path, {
+    method:'POST', headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':'application/json'},
+    body: JSON.stringify({expiresIn: 600})
+  });
+  const j = await res.json();
+  if(!res.ok || !j.signedURL) throw new Error(j.message || ('HTTP ' + res.status));
+  const f = await fetch(SB_URL + '/storage/v1' + j.signedURL);
+  if(!f.ok) throw new Error('HTTP ' + f.status);
+  return new Uint8Array(await f.arrayBuffer());
+}
+/* 이미지 → JPEG 바이트 (png·webp·heic 이외 형식도 브라우저가 그릴 수 있으면 변환) */
+function imageToJpeg(bytes){
+  return new Promise((ok,ng)=>{
+    const url = URL.createObjectURL(new Blob([bytes]));
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(img,0,0);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? b.arrayBuffer().then(a => ok(new Uint8Array(a))) : ng(new Error('이미지 변환 실패')), 'image/jpeg', 0.92);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); ng(new Error('이미지를 읽을 수 없음')); };
+    img.src = url;
+  });
+}
+async function openMergedMillsheet(idx, download){
+  const d = inspections[idx], ms = _msCache.get(idx) || (d ? millsheetsOfInsp(d) : []);
+  if(!ms.length) return;
+  const w = download ? null : window.open('', '_blank');
+  if(w) w.document.write('<p style="font:16px sans-serif;padding:20px">📎 밀시트 ' + ms.length + '건을 한 파일로 통합 중...</p>');
+  try{
+    await loadPdfLib();
+    const { PDFDocument } = window.PDFLib;
+    const out = await PDFDocument.create();
+    const fails = [];
+    for(const m of ms){
+      try{
+        const b = await fetchMillsheetBytes(m.path);
+        const isPdf = b[0]===0x25 && b[1]===0x50 && b[2]===0x44 && b[3]===0x46;   /* %PDF */
+        if(isPdf){
+          let src = null;
+          try{ src = await PDFDocument.load(b, { ignoreEncryption: true }); }catch(_){ src = null; }
+          if(src && !src.isEncrypted){
+            (await out.copyPages(src, src.getPageIndices())).forEach(pg => out.addPage(pg));
+          } else {
+            await addPdfAsImages(out, b);   /* 암호화 또는 손상 PDF */
+          }
+        } else {
+          const isPng = b[0]===0x89 && b[1]===0x50;
+          const isJpg = b[0]===0xFF && b[1]===0xD8;
+          const im = isPng ? await out.embedPng(b) : await out.embedJpg(isJpg ? b : await imageToJpeg(b));
+          /* A4 폭 기준으로 맞춤 */
+          const W = 595.28, H = 841.89, sc = Math.min(W/im.width, H/im.height);
+          const pg = out.addPage([W, H]);
+          pg.drawImage(im, { x:(W-im.width*sc)/2, y:(H-im.height*sc)/2, width:im.width*sc, height:im.height*sc });
+        }
+      }catch(e){ fails.push((m.heat||m.lot||m.name) + ': ' + (e.message||e)); }
+    }
+    if(!out.getPageCount()) throw new Error('통합할 수 있는 밀시트가 없습니다\n' + fails.join('\n'));
+    const blob = new Blob([await out.save()], {type:'application/pdf'});
+    const url = URL.createObjectURL(blob);
+    const name = ('밀시트_' + (d.supplier||'') + '_' + (d.lotBase||'') + '_' + ms.length + '건통합.pdf').replace(/[\\/:*?"<>|\s]+/g,'_');
+    if(download){
+      const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    } else if(w){ w.location.href = url; }
+    setTimeout(() => URL.revokeObjectURL(url), 10*60*1000);
+    if(fails.length) alert('일부 밀시트는 통합하지 못했습니다:\n' + fails.join('\n'));
+  }catch(e){
+    if(w) w.close();
+    alert('밀시트 통합 실패: ' + (e.message || e));
+  }
 }
 
 async function openMillsheet(path, dlName){
