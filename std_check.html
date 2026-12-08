@@ -4,10 +4,10 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>5대표준류 일치성 점검 v2.4</title>
+<title>5대표준류 일치성 점검 v2.5</title>
 <!-- SQ 1_1 표준류 작성 및 준수상태 — 「5대표준류 일치성 점검 지침서」에 따른 년간 점검계획 · 품번별 평가시트 · 시정조치 · 결과 보고
      저장 : 스마트팩토리 kv_store 'std_check_v1' = { years:{ 'YYYY':{ items:[{no,cust,car,name,pn}], marks:{품번:[12]}, evals:{품번:{...}} } } }
-     ● 는 평가 저장 시 자동 (평가월) · ○ 계획 / ◎ 연기 는 계획 탭에서 칸을 눌러 지정 · 평가자·검증자는 PIN 확인 -->
+     ● 는 평가 저장 시 자동 (평가월) · ○ 계획 / ◎ 연기 는 계획 탭에서 칸을 눌러 지정 · 평가자·검증자는 이름 입력(PIN 없음, v2.5) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
@@ -129,12 +129,12 @@ th{background:#e0ecff;white-space:nowrap}
     <label>품번 <select id="ePn" onchange="loadEval()"></select></label>
     <label>평가일 <input type="date" id="eDate"></label>
     <label>구분 <select id="eKind"><option>정기</option><option>비정기</option><option>기타</option></select></label>
-    <label>평가자 <input id="eBy" readonly placeholder="저장 시 PIN 확인"></label>
+    <label>평가자 <input id="eBy" readonly placeholder="저장 시 이름 입력"></label>
   </div>
   <div id="eInfo" class="note" style="margin:0 0 8px"></div>
   <div class="bar"><button class="btn w" onclick="allO()">전체 O</button><span class="note" style="margin:0">O 양호 · △ 개선 · X 미흡 · 해당없음 — △/X 가 있으면 그 표준류는 NG, 시정조치 요구로 넘어갑니다</span></div>
   <table class="ev" id="evT"></table>
-  <div class="bar" style="margin-top:10px"><button class="btn g" onclick="saveEval()">평가 저장 (PIN)</button><button class="btn r" id="eDel" style="display:none" onclick="delEval()">평가 삭제</button><span id="eMsg" class="note" style="margin:0"></span></div>
+  <div class="bar" style="margin-top:10px"><button class="btn g" onclick="saveEval()">평가 저장</button><button class="btn r" id="eDel" style="display:none" onclick="delEval()">평가 삭제</button><span id="eMsg" class="note" style="margin:0"></span></div>
 </div>
 
 <div class="pane" id="p-c">
@@ -161,7 +161,7 @@ th{background:#e0ecff;white-space:nowrap}
   <table class="plan" id="bkT"></table>
 </div>
 <div class="modal" id="pinM"><div class="box"><h3 id="pinT">PIN 확인</h3><div class="note" id="pinD" style="margin:0"></div>
-  <input type="password" id="pinI" inputmode="numeric" maxlength="8" autocomplete="off" onkeydown="if(event.key==='Enter')pinOk()">
+  <input type="text" id="pinI" maxlength="20" autocomplete="name" placeholder="이름" onkeydown="if(event.key==='Enter')pinOk()">
   <div style="display:flex;gap:6px;justify-content:flex-end"><button class="btn w" onclick="pinClose(null)">취소</button><button class="btn" onclick="pinOk()">확인</button></div></div></div>
 
 <script>
@@ -203,17 +203,14 @@ async function save(fn){ // 최신본을 읽고 반영 — 다른 기기 입력 
 }
 const YD=()=>DB.years[Y]||(DB.years[Y]={items:[],marks:{},evals:{}});
 
-/* ---------- PIN ---------- */
+/* ---------- 확인자 이름 (v2.5: PIN 삭제 — 이름만 입력, 마지막 이름 기억) ---------- */
 let pinCb=null;
-function pin(title,desc){return new Promise(res=>{pinCb=res;document.getElementById('pinT').textContent=title;document.getElementById('pinD').textContent=desc||'';const i=document.getElementById('pinI');i.value='';document.getElementById('pinM').classList.add('show');setTimeout(()=>i.focus(),50);});}
+function pin(title,desc){return new Promise(res=>{pinCb=res;document.getElementById('pinT').textContent=title.replace(/\s*PIN$/,'')+' — 이름';document.getElementById('pinD').textContent=desc||'';const i=document.getElementById('pinI');let last='';try{last=localStorage.getItem('std_check_name')||''}catch(e){}i.value=last;document.getElementById('pinM').classList.add('show');setTimeout(()=>{i.focus();i.select()},50);});}
 function pinClose(v){document.getElementById('pinM').classList.remove('show');const c=pinCb;pinCb=null;c&&c(v);}
-async function pinOk(){
-  const v=document.getElementById('pinI').value.trim(); if(!v) return;
-  const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)))).map(x=>x.toString(16).padStart(2,'0')).join('');
-  const r=await fetch(SB_URL+'/rest/v1/user_pin?select=name,dept,position,blocked&pin_hash=eq.'+h+'&limit=1',{headers:H});
-  const u=r.ok?(await r.json())[0]:null;
-  if(!u||u.blocked){alert(u?'차단된 사용자입니다':'등록되지 않은 PIN 입니다');document.getElementById('pinI').value='';return;}
-  pinClose(u);
+function pinOk(){
+  const v=document.getElementById('pinI').value.trim(); if(!v){alert('이름을 입력하세요');return;}
+  try{localStorage.setItem('std_check_name',v)}catch(e){}
+  pinClose({name:v});
 }
 
 /* ---------- 공통 ---------- */
@@ -379,7 +376,7 @@ function paintCar(){
     <td class="c ${over?'ng':''}">${esc(c.due)}${over?'<br>기한 경과':''}</td>
     <td>${done?esc(c.plan)+`<br><small>${esc(c.repAt)}</small>`:`<textarea rows="2" style="width:100%;min-width:200px;font-size:12px" id="pl_${esc(it.pn)}" placeholder="개선안 (표준류 개정 내용 · Rev.)">${esc(c.plan)}</textarea><button class="btn w" style="padding:3px 9px;font-size:12px" onclick="carRep('${esc(it.pn)}')">회신 저장</button>${c.repAt?` <small>${esc(c.repAt)}</small>`:''}`}</td>
     <td class="c">${stt}</td>
-    <td class="c">${done?`${esc(c.verBy)}<br><small>${esc(c.verAt.slice(0,10))}</small>`:c.repAt?`<button class="btn g" style="padding:4px 9px;font-size:12px" onclick="carVer('${esc(it.pn)}')">검증 (PIN)</button>`:'-'}</td></tr>`;}
+    <td class="c">${done?`${esc(c.verBy)}<br><small>${esc(c.verAt.slice(0,10))}</small>`:c.repAt?`<button class="btn g" style="padding:4px 9px;font-size:12px" onclick="carVer('${esc(it.pn)}')">검증</button>`:'-'}</td></tr>`;}
   document.getElementById('carT').innerHTML=h;
 }
 async function carEdSave(pn){
