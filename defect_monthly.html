@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>품질현황 자동 보고서 생성기 - (주)태진다이텍</title>
+<title>품질현황 자동 보고서 생성기 v27 - (주)태진다이텍</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700;900&family=Noto+Serif+KR:wght@400;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -3998,7 +3998,7 @@ function renderConclusion(info, sorted){
   <div class="sec-head">
     <div class="sec-no">${secNum('conclusion')}.</div>
     <div class="sec-title">총평 및 진행방향
-      <small>${escapeHtml(info.periodLabel)} · 자동 초안 생성 후 직접 수정 가능 (기간별 저장)</small>
+      <small>${escapeHtml(info.periodLabel)} · 자동 초안 생성 후 직접 수정 — 입력 즉시 자동 저장 · 서버 동기화</small>
     </div>
     <div class="sec-tag good">REVIEW</div>
   </div>
@@ -4022,16 +4022,46 @@ function renderConclusion(info, sorted){
 </section>`;
 }
 let _conclusionCtx = null;
-function saveConclusion(){
+function saveConclusion(auto){
   if(!_conclusionCtx) return;
+  if(!document.getElementById('conclSummary')) return;
   const payload = {
     summary: document.getElementById('conclSummary').innerHTML,
     actions: document.getElementById('conclActions').innerHTML,
     savedAt: new Date().toISOString()
   };
   try{ localStorage.setItem(_conclusionKey(_conclusionCtx.info), JSON.stringify(payload));
-    document.getElementById('conclusionStatus').textContent = '✓ 저장됨 ' + new Date().toLocaleTimeString('ko-KR');
-  }catch(e){ alert('저장 실패: ' + e.message); }
+    const st = document.getElementById('conclusionStatus');
+    if(st) st.textContent = (auto ? '✓ 자동 저장됨 ' : '✓ 저장됨 ') + new Date().toLocaleTimeString('ko-KR') + ' · 서버 동기화';
+    try{ if(typeof qsSchedulePush === 'function') qsSchedulePush(); }catch(e){}
+  }catch(e){ if(!auto) alert('저장 실패: ' + e.message); }
+}
+/* ⭐ v27: 총평·진행방향 수기 작성 — 입력 즉시 자동 저장(0.8초) + 서버 동기화 (다른 PC·재생성 시 지워지던 문제) */
+let _conclAutoT = null;
+document.addEventListener('input', function(e){
+  const el = e.target && e.target.closest && e.target.closest('#conclSummary,#conclActions');
+  if(!el) return;
+  const st = document.getElementById('conclusionStatus'); if(st) st.textContent = '입력 중… (자동 저장)';
+  clearTimeout(_conclAutoT); _conclAutoT = setTimeout(() => saveConclusion(true), 800);
+});
+document.addEventListener('blur', function(e){
+  const el = e.target && e.target.closest && e.target.closest('#conclSummary,#conclActions');
+  if(!el) return; clearTimeout(_conclAutoT); saveConclusion(true);
+}, true);
+window.addEventListener('beforeunload', function(){ if(_conclAutoT){ clearTimeout(_conclAutoT); saveConclusion(true); } });
+function conclCollect(){
+  const o = {};
+  try{ for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i);
+    if(k && k.indexOf('quality_conclusion_v1_') === 0){ try{ o[k] = JSON.parse(localStorage.getItem(k)); }catch(e){} } } }catch(e){}
+  return o;
+}
+function conclAdopt(map){
+  if(!map) return;
+  Object.entries(map).forEach(([k, v]) => {
+    if(k.indexOf('quality_conclusion_v1_') !== 0 || !v) return;
+    let cur = null; try{ cur = JSON.parse(localStorage.getItem(k) || 'null'); }catch(e){}
+    if(!cur || (v.savedAt || '') > (cur.savedAt || '')){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  });
 }
 function regenConclusion(){
   if(!_conclusionCtx) return;
@@ -6582,7 +6612,8 @@ async function qsPush(silent){
       complaint: COMPLAINT_DATA,
       claim: CLAIM_DATA,
       personalLoss: PERSONAL_LOSS,
-      modelVendor: mcGetModelVendor()
+      modelVendor: mcGetModelVendor(),
+      conclusion: conclCollect()
     };
     const body = JSON.stringify(payload);
     if(!silent) qsSetStatus('☁ 저장 중...', 'var(--ink-2)');
@@ -6621,6 +6652,7 @@ function qsAdopt(p){
   if(p.claim){ CLAIM_DATA = p.claim; saveClaimData(); }
   if(p.personalLoss){ PERSONAL_LOSS = p.personalLoss; savePersonalLoss(); }
   if(p.modelVendor){ try{ localStorage.setItem('quality_model_vendor_v1', JSON.stringify(p.modelVendor)); }catch(e){} }
+  if(p.conclusion) conclAdopt(p.conclusion);
   qsSetLocalAt(p.updatedAt || '');
   }finally{ QS_ADOPTING = false; }
 }
