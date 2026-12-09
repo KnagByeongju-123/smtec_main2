@@ -3004,10 +3004,10 @@ async function hiSearch(){
   if(!s||!e){showToast('기간 선택');return}
   if(cat==='ng'||cat==='ng11'){ hiData=[]; await hiNgSearch(s,e,ho,itemQ,cat==='ng11'); return; }
   if(cat==='mold'){
-    if(itemQ||custQ||lotQ)showToast('금형수리 이력은 품번/고객사/로트 필터가 적용되지 않습니다');
+    if(lotQ)showToast('금형수리 이력은 소재LOT 필터가 적용되지 않습니다');
     document.getElementById('hiResult').innerHTML='<div class="hi-empty">⏳ 조회중...</div>';
     hiData=[];
-    var md=await hiMoldFetch(s,e,ho);
+    var md=await hiMoldFetch(s,e,ho,itemQ,custQ);
     var c0=document.getElementById('hiResult');c0.innerHTML='';
     hiMoldRender(c0,md);
     return;
@@ -3024,8 +3024,8 @@ async function hiSearch(){
   if(itemQ||custQ||lotQ)data=data.filter(function(d){return hiMatchFilter(d,itemQ,custQ,lotQ)});
   hiData=data;
   hiRenderTable(data);
-  if(!cat&&!itemQ&&!custQ&&!lotQ){ // 전체: 금형수리 이력도 아래에 표시 (품번/고객사/로트 필터 시 제외)
-    var md=await hiMoldFetch(s,e,ho);
+  if(!cat&&!lotQ){ // 전체: 금형수리 이력도 아래에 표시 (품번/고객사는 금형마스터로 거름, 로트 필터 시 제외)
+    var md=await hiMoldFetch(s,e,ho,itemQ,custQ);
     if(md&&md.length)hiMoldRender(document.getElementById('hiResult'),md);
   }
 }
@@ -3087,14 +3087,26 @@ function hiFillSuggest(data){
 
 // ========== 금형수리 이력 (kv_store repair_history_v2, 금형수리 프로젝트) ==========
 function mrRepairKeyOf(r){return r._id||((r['금형번호']||'')+'|'+(r['수리일자']||'')+'|'+(r['수리내용']||''))}
-async function hiMoldFetch(s,e,ho){
+// 수리이력에는 금형번호만 있으므로 금형마스터(mold_db_v2)에서 품번·금형명·고객사를 찾아 필터
+async function hiMoldFetch(s,e,ho,itemQ,custQ){
   try{
-    var r=await fetch(MR_SB_URL+'/rest/v1/kv_store?key=eq.repair_history_v2&select=value',{headers:mrH()});
+    var r=await fetch(MR_SB_URL+'/rest/v1/kv_store?key=in.(repair_history_v2,mold_db_v2)&select=key,value',{headers:mrH()});
     if(!r.ok)throw new Error('HTTP '+r.status);
     var js=await r.json();
-    var arr=(js[0]&&Array.isArray(js[0].value))?js[0].value:[];
+    var byKey={};(js||[]).forEach(function(x){byKey[x.key]=x.value});
+    var arr=Array.isArray(byKey.repair_history_v2)?byKey.repair_history_v2:[];
+    var moldMap={};
+    (Array.isArray(byKey.mold_db_v2)?byKey.mold_db_v2:[]).forEach(function(m){
+      if(!m||m._deleted)return;
+      var k=String(m['금형번호']||'').trim().toUpperCase();if(k)moldMap[k]=m;
+    });
     return arr.filter(function(x){
       if(x._deleted)return false;
+      if(itemQ||custQ){
+        var m=moldMap[String(x['금형번호']||'').trim().toUpperCase()]||{};
+        if(itemQ&&![x['금형번호'],x['품번'],m['품번'],m['금형명']].some(function(v){return String(v||'').toLowerCase().indexOf(itemQ)>=0}))return false;
+        if(custQ&&String(x['고객사']||m['고객사']||'').toLowerCase().indexOf(custQ)<0)return false;
+      }
       var d=x['수리일자']||'';
       if(d<s||d>e)return false;
       if(ho!=null){
