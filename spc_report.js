@@ -30,29 +30,33 @@
       tocs: { sum: '항목별 Cp·Cpk·Pp·Ppk, 판정, 미달 원인·개선 대책', chart: '항목별 X̄-R 관리도 (점 색 = 호기) · Cpk 비교', ho: '항목·호기별 군수·평균·Cpk·Ppk', mon: '월별 평균·최소·최대, 규격 여유', data: '검사별 측정값 원본 (호기·LOT·x1~x5·X̄·R)', noho: '호기가 없어 계산에서 뺀 검사 — 호기 입력 후 다시 만들 것' },
       sumCols: ['No', '품번', '품명', '측정항목', '특성', 'LSL', 'USL', '규격중심', '군수(k)', 'n', '호기', '평균', '중심편차', 'σ군내', 'σ군간포함', 'σ전체', 'Cp', 'Cpk', 'Pp', 'Ppk', '기준', '규격이탈', '판정', '미달 원인 (자동 초안 · 수정 가능)', '개선 대책 (안)'],
       met: '충족', nmet: '미달', short: '군 부족',
-      hoCols: ['품번', '측정항목', '특성', '호기', '군수', '평균', '최소 X̄', '최대 X̄', '중심편차', 'σ전체', 'Cpk', 'Ppk', '기준', '판정'],
+      hoCols: ['품번', '측정항목', '특성', '호기', '군수', '평균', '최소 X̄', '최대 X̄', '중심편차', 'σ전체', 'Cpk', 'Ppk', '기준', '판정 (Cpk·Ppk 낮은 값)'],
       monCols: ['품번', '측정항목', '월', '호기', '군수', '평균', '최소 X̄', '최대 X̄', 'R̄', 'LSL 여유', 'USL 여유'],
       dataCols: ['품번', '측정항목', '특성', '검사일', '호기', 'LOT', '검사자', 'x1', 'x2', 'x3', 'x4', 'x5', 'X̄', 'R', 'LSL', 'USL', '판정'],
       nohoCols: ['품번', '측정항목', '검사일', 'LOT', '검사자', 'X̄', '비고'],
       nohoNote: '호기 미기재 — 계산 제외',
       ho: (h) => h + '호기',
       chartNote: '※ X̄ 관리도: CL = X̄̄, UCL/LCL = X̄̄ ± 2.66·MR̄ (I-MR 방식). 주황 실선 = 규격(LSL/USL). 점 색 = 호기.',
-      sumNote: '※ Cp·Cpk = 군내+군간(Between/Within) σ, Pp·Ppk = 전체 개별값 σ. 중심편차 = 평균 − 규격중심 (+ 상측 / − 하측). 군수 5 미만은 판정하지 않음. 미달 원인·대책은 데이터로 만든 초안이므로 검토 후 수정.',
+      sumNote: '※ Cp·Cpk = 군내+군간(Between/Within) σ, Pp·Ppk = 전체 개별값 σ. 중심편차 = 평균 − 규격중심 (+ 상측 / − 하측). 군수 5 미만은 판정하지 않음. 미달 원인·대책은 데이터로 만든 초안이므로 검토 후 수정. 호기별 판정은 Cpk·Ppk 중 낮은 값.',
       cpkTitle: '항목별 Cpk', reqL: '기준',
       ok: '기준 충족 — 현 수준 유지', okP: (v) => `Cpk 충족, Ppk ${v} — 군간(LOT·호기) 평균 변동 모니터링`,
       c: {
         spread: (cp, sw, sbw) => `산포 과다: Cp ${cp} (σ군내 ${sw} / σ군간포함 ${sbw})`,
-        between: (r) => `군간(LOT·시기) 변동이 군내의 ${r}배 — 평균 이동이 주원인`,
-        off: (gm, mid, d, side, m) => `평균 ${gm}이 규격중심 ${mid}보다 ${d} ${side} 치우침 (${side === '상측' ? '상한' : '하한'} 여유 ${m})`,
-        up: '상측', dn: '하측',
+        spreadB: (cp, cpw) => `Cp ${cp}로 미달이나 군내 능력은 충분 (군내만 Cp ${cpw}) — 산포는 LOT·세팅 간 평균 이동에서 발생`,
+        between: (r) => `군간 변동이 군내의 ${r}배 — LOT·세팅 간 평균 이동`,
+        off: (gm, mid, d, up, m) => `평균 ${gm}이 규격중심 ${mid}보다 ${d} ${up ? '높음' : '낮음'} (${up ? 'USL' : 'LSL'} 여유 ${m})`,
+        allSide: (up, s) => `모든 호기가 규격중심보다 ${up ? '높게' : '낮게'} 생산됨 (${s}) — 특정 호기가 아닌 공통 세팅·금형 치수 문제`,
         hos: (s, d) => `호기간 평균 차이 ${d}: ${s}`,
-        worst: (h, v) => `${h} Cpk ${v}로 가장 낮음`,
+        worst: (h, v) => `${h} 장기 능력(Cpk·Ppk 중 낮은 값) ${v}로 가장 낮음`,
+        allPress: (s) => `모든 호기가 장기 능력(Cpk·Ppk 중 낮은 값) 미달 (${s}) — 각 호기 안에서 기간 중 평균이 이동`,
         oos: (n) => `규격 이탈 ${n}점 발생`,
         fewK: (k) => `분석 군수 ${k}군 — 표본 부족, Cpk 신뢰도 낮음 (25군 이상 권장)`,
         aOff: (t) => `목표 중심값 ${t}로 세팅·보정, 초품 측정 시 중심 이탈 확인`,
-        aHos: (h) => `호기별 세팅 기준 일원화 — ${h} 금형(펀치·다이) 점검·보정`,
+        aAllSide: (t) => `전 호기 공통 세팅 목표를 ${t}로 보정 (펀치·다이 치수 확인)`,
+        aHos: (h) => `${h} 세팅·금형(펀치·다이) 점검·보정, 호기별 세팅 기준 일원화`,
+        aAllPress: '전 호기 시간에 따른 평균 이동 관리: 금형 마모 점검·주기적 보정, X̄ 관리도 이탈 시 조치 기준 운영',
         aSpread: '군내 산포 저감: 금형 마모·소재 두께 편차 점검, 측정 반복성(GR&R) 확인',
-        aBetween: 'LOT·세팅 변경 시 초·중·종품 측정 강화, 경고선(규격의 75%) 설정',
+        aBetween: 'LOT·세팅 변경 시 초·중·종품 측정 강화, 경고선(공차의 75%) 설정',
         aOos: '이탈 LOT 원인 조사 및 재발방지 (8D)',
         aFewK: '데이터 추가 확보 후 재평가',
         none: (n) => `호기가 표기된 검사 없음${n ? ` (호기 미기재 ${n}건 — 계산 제외)` : ''}`, aNone: '검사 기록에 호기 입력 후 보고서 다시 만들기'
@@ -72,31 +76,35 @@
       kpi: ['Characteristics', 'Requirement met', 'Not met', 'Lowest Cpk', 'Subgroups', 'Excluded (no press)'],
       sign: ['Prepared', 'Reviewed', 'Approved'], toc: 'Contents',
       tocs: { sum: 'Cp/Cpk/Pp/Ppk per characteristic, result, root cause and countermeasures', chart: 'X̄-R chart per characteristic (point colour = press) · Cpk comparison', ho: 'Subgroups, mean, Cpk and Ppk by press', mon: 'Monthly mean/min/max and margin to spec', data: 'Raw readings per inspection (press, lot, x1–x5, X̄, R)', noho: 'Inspections excluded because no press was recorded' },
-      sumCols: ['No', 'Part No.', 'Part name', 'Characteristic', 'Class', 'LSL', 'USL', 'Nominal', 'Subgroups (k)', 'n', 'Press', 'Mean', 'Offset', 'σ within', 'σ B/W', 'σ overall', 'Cp', 'Cpk', 'Pp', 'Ppk', 'Req.', 'Out of spec', 'Result', 'Root cause (auto draft — editable)', 'Countermeasure (draft)'],
+      sumCols: ['No', 'Part No.', 'Part name', 'Characteristic', 'Class', 'LSL', 'USL', 'Nominal', 'Subgroups (k)', 'n', 'Press', 'Mean', 'Offset', 'σ within', 'σ B/W', 'σ overall', 'Cp', 'Cpk', 'Pp', 'Ppk', 'Req.', 'Out of spec', 'Result', 'Cause analysis (data-based draft)', 'Countermeasure (draft)'],
       met: 'Met', nmet: 'Not met', short: 'Too few subgroups',
-      hoCols: ['Part No.', 'Characteristic', 'Class', 'Press', 'Subgroups', 'Mean', 'Min X̄', 'Max X̄', 'Offset', 'σ overall', 'Cpk', 'Ppk', 'Req.', 'Result'],
+      hoCols: ['Part No.', 'Characteristic', 'Class', 'Press', 'Subgroups', 'Mean', 'Min X̄', 'Max X̄', 'Offset', 'σ overall', 'Cpk', 'Ppk', 'Req.', 'Result (lower of Cpk/Ppk)'],
       monCols: ['Part No.', 'Characteristic', 'Month', 'Press', 'Subgroups', 'Mean', 'Min X̄', 'Max X̄', 'R̄', 'Margin to LSL', 'Margin to USL'],
       dataCols: ['Part No.', 'Characteristic', 'Class', 'Date', 'Press', 'Lot', 'Inspector', 'x1', 'x2', 'x3', 'x4', 'x5', 'X̄', 'R', 'LSL', 'USL', 'Result'],
       nohoCols: ['Part No.', 'Characteristic', 'Date', 'Lot', 'Inspector', 'X̄', 'Note'],
       nohoNote: 'No press recorded — excluded',
       ho: (h) => 'Press ' + h,
       chartNote: '※ X̄ chart: CL = grand mean, UCL/LCL = CL ± 2.66·MR̄ (I-MR). Orange solid = spec limits (LSL/USL). Point colour = press.',
-      sumNote: '※ Cp/Cpk use between/within σ; Pp/Ppk use overall σ of individual readings. Offset = mean − nominal (+ high / − low). Fewer than 5 subgroups are not judged. Root cause and countermeasures are drafts generated from the data — review before submitting.',
+      sumNote: '※ Cp/Cpk use between/within σ; Pp/Ppk use overall σ of individual readings. Offset = mean − nominal (+ high / − low). Fewer than 5 subgroups are not judged. Cause analysis and countermeasures are drafts generated from the data — review before submitting. By-press results use the lower of Cpk and Ppk.',
       cpkTitle: 'Cpk by characteristic', reqL: 'Req.',
       ok: 'Requirement met — maintain', okP: (v) => `Cpk met, Ppk ${v} — monitor shifts between lots/presses`,
       c: {
-        spread: (cp, sw, sbw) => `Excessive spread: Cp ${cp} (σ within ${sw} / σ B/W ${sbw})`,
-        between: (r) => `Between-subgroup (lot/time) variation is ${r}× within — mean shifts are the main cause`,
-        off: (gm, mid, d, side, m) => `Mean ${gm} is ${d} ${side} of nominal ${mid} (margin to ${side === 'high' ? 'USL' : 'LSL'} ${m})`,
-        up: 'high', dn: 'low',
-        hos: (s, d) => `Mean differs by ${d} between presses: ${s}`,
-        worst: (h, v) => `${h} has the lowest Cpk (${v})`,
-        oos: (n) => `${n} reading(s) out of spec`,
-        fewK: (k) => `Only ${k} subgroups — low confidence in Cpk (25+ recommended)`,
-        aOff: (t) => `Re-centre setting to target ${t}; check centring at first-piece inspection`,
-        aHos: (h) => `Standardise setting across presses — inspect/adjust ${h} tooling (punch/die)`,
+        spread: (cp, sw, sbw) => `Excessive spread: Cp ${cp} (σ within ${sw}, σ between/within ${sbw})`,
+        spreadB: (cp, cpw) => `Cp ${cp} is below requirement, but within-subgroup capability is high (Cp within ${cpw}) — the spread comes from mean shifts between lots/set-ups, not from within-lot variation`,
+        between: (r) => `Between-subgroup variation is ${r}× within-subgroup variation — mean shifts between lots/set-ups`,
+        off: (gm, mid, d, up, m) => `Mean ${gm} is ${d} ${up ? 'above' : 'below'} nominal ${mid} (margin to ${up ? 'USL' : 'LSL'}: ${m})`,
+        allSide: (up, s) => `All presses run ${up ? 'above' : 'below'} nominal (${s}) — a common setting/tooling offset, not a single-press issue`,
+        hos: (s, d) => `Press-to-press mean difference ${d}: ${s}`,
+        worst: (h, v) => `${h} has the lowest long-term capability (lower of Cpk/Ppk: ${v})`,
+        allPress: (s) => `Every press is below requirement on long-term capability (lower of Cpk/Ppk: ${s}) — the mean drifts within each press over the period`,
+        oos: (n) => `${n} reading(s) out of specification`,
+        fewK: (k) => `Only ${k} subgroups — low confidence in Cpk (25 or more recommended)`,
+        aOff: (t) => `Re-center the setting to nominal ${t}; verify centering at first-piece inspection`,
+        aAllSide: (t) => `Correct the common setting target to ${t} on all presses (check punch/die dimensions)`,
+        aHos: (h) => `Inspect and adjust ${h} set-up and tooling (punch/die); standardize the setting across presses`,
+        aAllPress: 'Control mean drift over time on every press: tool-wear checks with periodic re-adjustment, and a reaction plan for X̄-chart signals',
         aSpread: 'Reduce within-subgroup spread: check tool wear, material thickness variation and gauge repeatability (GR&R)',
-        aBetween: 'Strengthen first/middle/last-piece checks at lot or set-up changes; add warning limits at 75% of tolerance',
+        aBetween: 'Strengthen first/middle/last-piece checks at lot and set-up changes; add warning limits at 75% of tolerance',
         aOos: 'Investigate out-of-spec lots and prevent recurrence (8D)',
         aFewK: 'Collect more data and re-evaluate',
         none: (n) => `No inspections with a press number${n ? ` (${n} without press — excluded)` : ''}`, aNone: 'Record the press number and regenerate the report'
@@ -209,30 +217,44 @@
 
   /* 미달 원인 · 대책 자동 초안 */
   function cause(o, lang) {
-    const t = T[lang].c, x = o.x, L = o.L, d = decOf(x);
+    const t = T[lang].c, x = o.x, L = o.L, d = decOf(x), P = T[lang].ho;
     if (!o.rows.length) return [t.none(o.noho.length), t.aNone];
     if (!o.ok) return [t.fewK(o.rows.length), t.aFewK];
     if (L.cpk != null && L.cpk >= o.req) return null;
-    const C = [], A = [];
-    if (L.cp != null && L.cp < o.req) C.push(t.spread(fmt(L.cp, 2), fmt(L.sw, 4), fmt(L.sbw, 4)));
-    if (L.sw > 0 && L.sbw / L.sw >= 1.5) C.push(t.between(fmt(L.sbw / L.sw, 1)));
-    if (o.mid != null) {
-      const off = L.gm - o.mid, half = (+x.usl - +x.lsl) / 2;
-      if (Math.abs(off) / half >= 0.2) { const up = off > 0; C.push(t.off(fmt(L.gm, d), fmt(o.mid, d), fmt(Math.abs(off), d), up ? t.up : t.dn, fmt(up ? +x.usl - L.gm : L.gm - +x.lsl, d))); A.push(t.aOff(fmt(o.mid, d))); }
+    const tol = +x.usl - +x.lsl, half = tol / 2, cpw = !x.one_sided && L.sw > 0 ? tol / (6 * L.sw) : null;
+    const pk = (h) => Math.min(h.L.cpk == null ? 99 : h.L.cpk, h.L.ppk == null ? 99 : h.L.ppk);
+    const hv = o.byHo.filter(h => h.rows.length >= 3 && h.L), hv5 = hv.filter(h => h.rows.length >= 5);
+    const SP = [], CE = [], PR = [], A = [];
+    // 산포: Cp(군내+군간) 미달 → 군내 능력이 충분하면 원인은 LOT·세팅 간 평균 이동
+    const spreadBad = L.cp != null && L.cp < o.req;
+    if (spreadBad) {
+      if (cpw != null && cpw >= o.req) { SP.push(t.spreadB(fmt(L.cp, 2), fmt(cpw, 2))); A.push(t.aBetween); }
+      else { SP.push(t.spread(fmt(L.cp, 2), fmt(L.sw, 4), fmt(L.sbw, 4))); A.push(t.aSpread); }
     }
-    const hv = o.byHo.filter(h => h.rows.length >= 3 && h.L);
+    // 치우침: 평균이 규격중심에서 공차 반폭의 20% 이상 → 모든 호기가 같은 쪽이면 공통 세팅·금형 문제
+    if (o.mid != null) {
+      const off = L.gm - o.mid;
+      if (Math.abs(off) / half >= 0.2) {
+        const up = off > 0;
+        CE.push(t.off(fmt(L.gm, d), fmt(o.mid, d), fmt(Math.abs(off), d), up, fmt(up ? +x.usl - L.gm : L.gm - +x.lsl, d)));
+        const same = hv.length >= 2 && hv.every(h => (h.L.gm - o.mid) * off > 0 && Math.abs(h.L.gm - o.mid) / half >= 0.2);
+        if (same) { CE.push(t.allSide(up, hv.map(h => P(h.h) + ' ' + fmt(h.L.gm, d)).join(' / '))); A.push(t.aAllSide(fmt(o.mid, d))); }
+        else A.push(t.aOff(fmt(o.mid, d)));
+      }
+    }
+    // 호기: 평균 차이 · 장기 능력(Cpk·Ppk 중 낮은 값)
     if (hv.length >= 2) {
       const ms = hv.map(h => h.L.gm), dd = Math.max(...ms) - Math.min(...ms);
-      if (L.so > 0 && dd >= L.so) C.push(t.hos(hv.map(h => T[lang].ho(h.h) + ' ' + fmt(h.L.gm, d)).join(' / '), fmt(dd, d)));
-      const w = hv.filter(h => h.rows.length >= 5 && h.L.cpk != null).sort((a, b) => a.L.cpk - b.L.cpk)[0];
-      if (w && w.L.cpk < o.req) { C.push(t.worst(T[lang].ho(w.h), fmt(w.L.cpk, 2))); A.push(t.aHos(T[lang].ho(w.h))); }
-    }
+      if (!CE.some(c => c.includes(P(hv[0].h))) && (dd >= 0.1 * tol || (L.so > 0 && dd >= 0.5 * L.so))) PR.push(t.hos(hv.map(h => P(h.h) + ' ' + fmt(h.L.gm, d)).join(' / '), fmt(dd, d)));
+      const bad = hv5.filter(h => pk(h) < o.req);
+      if (hv5.length >= 2 && bad.length === hv5.length) { PR.push(t.allPress(hv5.map(h => P(h.h) + ' ' + fmt(pk(h), 2)).join(' / '))); A.push(t.aAllPress); }
+      else if (bad.length) { const w = bad.sort((a, b) => pk(a) - pk(b))[0]; PR.push(t.worst(P(w.h), fmt(pk(w), 2))); A.push(t.aHos(P(w.h))); }
+    } else if (!spreadBad && !CE.length && L.sw > 0 && L.sbw / L.sw >= 2) { SP.push(t.between(fmt(L.sbw / L.sw, 1))); A.push(t.aBetween); }
+    const C = spreadBad ? [...SP, ...PR, ...CE] : [...CE, ...PR, ...SP];
     if (L.oos) { C.push(t.oos(L.oos)); A.push(t.aOos); }
     if (o.rows.length < 25) { C.push(t.fewK(o.rows.length)); A.push(t.aFewK); }
-    if (L.cp != null && L.cp < o.req) A.push(t.aSpread);
-    if (L.sw > 0 && L.sbw / L.sw >= 1.5) A.push(t.aBetween);
     if (!A.length) A.push(t.aBetween);
-    const num = (a) => a.map((s, i) => '①②③④⑤⑥⑦'[i] + ' ' + s).join('\n');
+    const num = (a) => a.map((s, i) => '①②③④⑤⑥⑦⑧'[i] + ' ' + s).join('\n');
     return [num(C), num([...new Set(A)])];
   }
 
@@ -373,9 +395,9 @@
     list.forEach(o => { const x = o.x, d = decOf(x), f = '0.' + '0'.repeat(d);
       o.byHo.forEach(b => { const L = b.L, xb = b.rows.map(q => +q.xbar), okk = b.rows.length >= 5 && L && L.cpk != null;
         put(hw, r, [x.part_number, itemName(x.item_name, lang), x.special_char || '', T[lang].ho(b.h), b.rows.length, L ? r2(L.gm, 5) : null, Math.min(...xb), Math.max(...xb),
-          L && o.mid != null ? r2(L.gm - o.mid, 5) : null, L ? r2(L.so, 5) : null, okk ? r2(L.cpk, 2) : null, L ? r2(L.ppk, 2) : null, o.req, !okk ? t.short : L.cpk >= o.req ? t.met : t.nmet],
+          L && o.mid != null ? r2(L.gm - o.mid, 5) : null, L ? r2(L.so, 5) : null, okk ? r2(L.cpk, 2) : null, L ? r2(L.ppk, 2) : null, o.req, !okk ? t.short : Math.min(L.cpk, L.ppk == null ? 99 : L.ppk) >= o.req ? t.met : t.nmet],
           [, , , , , f, f, f, '+' + f + ';-' + f + ';' + f, '0.0000', '0.00', '0.00', '0.00'], { left: [2] });
-        if (okk) hw.getCell(r, 14).fill = fill(L.cpk >= o.req ? 'E2F5E9' : 'FDE2E2');
+        if (okk) hw.getCell(r, 14).fill = fill(Math.min(L.cpk, L.ppk == null ? 99 : L.ppk) >= o.req ? 'E2F5E9' : 'FDE2E2');
         r++; }); });
     hw.autoFilter = { from: { row: 1, column: 1 }, to: { row: r - 1, column: t.hoCols.length } };
 
