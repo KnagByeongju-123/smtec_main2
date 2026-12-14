@@ -6,11 +6,17 @@
    사용 전역: rpc, calc, isSC, need, custOf, kst, addD, me, toast, esc */
 (function () {
   const NAVY = '1F3864';
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /* 고객사별 제출 기간 (월) — SBC 는 1~4월 · 5~11월 두 번, 나머지는 상·하반기 */
+  const PERIODS = { 'SKF SBC': [[1, 4], [5, 11]] }, PERIOD_DEF = [[1, 6], [7, 12]];
+  const perOf = (c) => PERIODS[c] || PERIOD_DEF;
+  const pad = (n) => String(n).padStart(2, '0');
+  const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
   const HO_COL = ['#4f46e5', '#059669', '#d97706', '#db2777', '#0891b2', '#7c3aed', '#65a30d', '#dc2626', '#475569', '#ea580c'];
   const T = {
     ko: {
-      file: (c, y, h) => `${c.replace(/\s+/g, '_')}_SPC_${y}_H${h}_KO.xlsx`,
-      half: (y, h) => `${y}년 ${h === 1 ? '상반기' : '하반기'}`,
+      file: (c, o) => `${c.replace(/\s+/g, '_')}_SPC_${o.tag}_KO.xlsx`,
+      half: (o) => o.m1 ? `${o.year}년 ${o.m1}~${o.m2}월` : `${o.from} ~ ${o.to}`,
       title: (c, sc) => `${c} ${sc ? '특별특성(SC) ' : ''}공정능력(SPC) 보고서`,
       sub: 'X̄-R 관리도 · Cp/Cpk/Pp/Ppk · 호기별 · 월별 추이',
       sh: { cover: '표지', sum: '요약', chart: '관리도', ho: '호기별', mon: '월별추이', data: '측정데이터', noho: '호기 미기재' },
@@ -53,8 +59,8 @@
       }
     },
     en: {
-      file: (c, y, h) => `${c.replace(/\s+/g, '_')}_SPC_${y}_H${h}_EN.xlsx`,
-      half: (y, h) => `${y} H${h} (${h === 1 ? 'Jan–Jun' : 'Jul–Dec'})`,
+      file: (c, o) => `${c.replace(/\s+/g, '_')}_SPC_${o.tag}_EN.xlsx`,
+      half: (o) => o.m1 ? `${MON[o.m1 - 1]}–${MON[o.m2 - 1]} ${o.year}` : `${o.from} to ${o.to}`,
       title: (c, sc) => `${c} ${sc ? 'Special Characteristics (SC) ' : ''}Process Capability (SPC) Report`,
       sub: 'X̄-R control charts · Cp/Cpk/Pp/Ppk · by press · monthly trend',
       sh: { cover: 'Cover', sum: 'Summary', chart: 'Control Charts', ho: 'By Press', mon: 'Monthly Trend', data: 'Measurement Data', noho: 'No Press Recorded' },
@@ -121,15 +127,16 @@
       dw.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:60;display:flex;align-items:center;justify-content:center;padding:16px';
       document.body.appendChild(dw);
     }
-    const today = kst(), y0 = +today.slice(0, 4), h0 = +today.slice(5, 7) <= 6 ? 1 : 2;
+    const today = kst(), y0 = +today.slice(0, 4), mNow = +today.slice(5, 7);
     const custs = (typeof CUST_ORDER !== 'undefined' ? CUST_ORDER : ['SKF SBC']);
     const sel = (typeof CUST !== 'undefined' && CUST) ? CUST : 'SKF SBC';
     dw.innerHTML = `<div class="card" style="width:min(460px,100%);display:flex;flex-direction:column;gap:12px">
-      <h2 style="justify-content:space-between">📑 반기 SPC 보고서 (엑셀) <button class="btn sm" id="rpX">✕</button></h2>
+      <h2 style="justify-content:space-between">📑 SPC 정기 보고서 (엑셀) <button class="btn sm" id="rpX">✕</button></h2>
       <p class="note" style="margin:0">고객사 제출용. 기간 안의 검사를 모두 모아 <b>호기별로</b> 정리합니다. 호기가 없는 검사는 계산에서 빼고 「호기 미기재」 시트에 따로 적습니다.</p>
       <div class="row"><label style="width:70px;font-weight:700">고객사</label><select id="rpC" style="flex:1">${custs.map(c => `<option${c === sel ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
       <div class="row"><label style="width:70px;font-weight:700">기간</label><select id="rpY">${[y0, y0 - 1, y0 - 2].map(y => `<option>${y}</option>`).join('')}</select>
-        <div class="seg" id="rpH"><button class="btn${h0 === 1 ? ' on' : ''}" data-h="1">상반기 (1~6월)</button><button class="btn${h0 === 2 ? ' on' : ''}" data-h="2">하반기 (7~12월)</button></div></div>
+        <div class="seg" id="rpH"></div></div>
+      <div class="row" id="rpCu" hidden><label style="width:70px"></label><input type="date" id="rpF"> ~ <input type="date" id="rpT"></div>
       <div class="row"><label style="width:70px;font-weight:700">항목</label><label class="chk"><input type="radio" name="rpS" value="sc" checked> 특별특성만</label><label class="chk"><input type="radio" name="rpS" value="all"> 전체 치수 항목</label></div>
       <div class="row"><label style="width:70px;font-weight:700">언어</label><label class="chk"><input type="radio" name="rpL" value="ko" checked> 한국어</label><label class="chk"><input type="radio" name="rpL" value="en"> English</label><label class="chk"><input type="radio" name="rpL" value="both"> 둘 다</label></div>
       <div class="note" id="rpMsg" style="min-height:20px"></div>
@@ -138,10 +145,24 @@
     dw.hidden = false;
     dw.onclick = (e) => { if (e.target === dw) dw.hidden = true; };
     dw.querySelector('#rpX').onclick = () => dw.hidden = true;
-    dw.querySelectorAll('#rpH .btn').forEach(b => b.onclick = () => dw.querySelectorAll('#rpH .btn').forEach(x => x.classList.toggle('on', x === b)));
+    const segs = () => {
+      const P = perOf(dw.querySelector('#rpC').value);
+      // 기본 선택: 올해 이미 시작한 기간 중 마지막
+      let k = 0; P.forEach(([a], i) => { if (a <= mNow) k = i; });
+      dw.querySelector('#rpH').innerHTML = P.map(([a, b], i) => `<button class="btn${i === k ? ' on' : ''}" data-m1="${a}" data-m2="${b}">${a}~${b}월</button>`).join('') + '<button class="btn" data-m1="">직접</button>';
+      dw.querySelector('#rpCu').hidden = true;
+      dw.querySelectorAll('#rpH .btn').forEach(b => b.onclick = () => { dw.querySelectorAll('#rpH .btn').forEach(x => x.classList.toggle('on', x === b)); dw.querySelector('#rpCu').hidden = !!b.dataset.m1; dw.querySelector('#rpY').disabled = !b.dataset.m1; });
+      dw.querySelector('#rpY').disabled = false;
+    };
+    segs(); dw.querySelector('#rpC').onchange = segs;
+    dw.querySelector('#rpF').value = addD(today, -90); dw.querySelector('#rpT').value = addD(today, -1);
     dw.querySelector('#rpGo').onclick = async (e) => {
       const btn = e.currentTarget, msg = dw.querySelector('#rpMsg');
-      const opt = { cust: dw.querySelector('#rpC').value, year: +dw.querySelector('#rpY').value, half: +dw.querySelector('#rpH .btn.on').dataset.h,
+      const hb = dw.querySelector('#rpH .btn.on'), y = +dw.querySelector('#rpY').value, m1 = +hb.dataset.m1 || 0, m2 = +hb.dataset.m2 || 0;
+      const per = m1 ? { year: y, m1, m2, from: `${y}-${pad(m1)}-01`, to: `${y}-${pad(m2)}-${lastDay(y, m2)}`, tag: `${y}_${pad(m1)}-${pad(m2)}` }
+        : { year: +dw.querySelector('#rpF').value.slice(0, 4), from: dw.querySelector('#rpF').value, to: dw.querySelector('#rpT').value, tag: dw.querySelector('#rpF').value.replace(/-/g, '') + '-' + dw.querySelector('#rpT').value.replace(/-/g, '') };
+      if (!per.from || !per.to || per.from > per.to) { dw.querySelector('#rpMsg').innerHTML = '<span class="b">기간을 확인하세요</span>'; return; }
+      const opt = { cust: dw.querySelector('#rpC').value, ...per,
         sc: dw.querySelector('[name=rpS]:checked').value === 'sc', lang: dw.querySelector('[name=rpL]:checked').value };
       btn.disabled = true;
       try { const nn = await build(opt, (t) => msg.textContent = t); msg.innerHTML = '✅ 내려받기 완료' + (nn ? `<br><span class="b">⚠️ 호기 미기재 검사 ${nn}건은 계산에서 뺐습니다 — 「호기 미기재」 시트 확인 후 호기 입력</span>` : ''); }
@@ -152,7 +173,7 @@
 
   /* ---------- 데이터 ---------- */
   async function collect(opt, say) {
-    const from = `${opt.year}-${opt.half === 1 ? '01-01' : '07-01'}`, end = `${opt.year}-${opt.half === 1 ? '06-30' : '12-31'}`;
+    const from = opt.from, end = opt.to;
     const today = kst(), to = end < today ? end : today;
     if (from > today) throw new Error('아직 시작하지 않은 기간입니다');
     say('항목 목록 읽는 중…');
@@ -296,7 +317,7 @@
     t.sign.forEach((s, j) => { const c = cv.getCell(2, 6 + j); c.value = s; c.font = F({ bold: true }); c.alignment = { horizontal: 'center' }; c.border = BOX; c.fill = fill('D9E1F2'); cv.getCell(3, 6 + j).border = BOX; });
     cv.getRow(3).height = 42;
     cv.mergeCells('B6:H6'); Object.assign(cv.getCell('B6'), { value: t.title(opt.cust, opt.sc) }); cv.getCell('B6').font = F({ bold: true, size: 20, color: { argb: 'FF' + NAVY } }); cv.getCell('B6').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; cv.getRow(6).height = 60;
-    cv.mergeCells('B7:H7'); cv.getCell('B7').value = t.half(opt.year, opt.half) + ' · ' + t.sub; cv.getCell('B7').font = F({ size: 12, color: { argb: 'FF595959' } }); cv.getCell('B7').alignment = { horizontal: 'center' };
+    cv.mergeCells('B7:H7'); cv.getCell('B7').value = t.half(opt) + ' · ' + t.sub; cv.getCell('B7').font = F({ size: 12, color: { argb: 'FF595959' } }); cv.getCell('B7').alignment = { horizontal: 'center' };
     const info = [opt.cust, t.scope(list.length, opt.sc), period, t.dataTxt, t.req(opt.sc), kst().replace(/-/g, '.'), [t.dept, me()].filter(Boolean).join(' · ')];
     let r = 10;
     t.info.forEach((k, i) => { const a = cv.getCell(r, 2); a.value = k; a.font = F({ bold: true, size: 11, color: { argb: 'FFFFFFFF' } }); a.fill = fill(NAVY); a.alignment = { horizontal: 'center', vertical: 'middle' }; a.border = BOX;
@@ -317,7 +338,7 @@
 
     /* 요약 */
     const su = wb.addWorksheet(S.sum, { views: [{ state: 'frozen', xSplit: 4, ySplit: 4 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
-    su.getCell('A1').value = t.title(opt.cust, opt.sc) + ' — ' + t.half(opt.year, opt.half) + ' (' + period + ')'; su.getCell('A1').font = F({ bold: true, size: 14 });
+    su.getCell('A1').value = t.title(opt.cust, opt.sc) + ' — ' + t.half(opt) + ' (' + period + ')'; su.getCell('A1').font = F({ bold: true, size: 14 });
     su.getCell('A2').value = t.sumNote; su.getCell('A2').font = F({ size: 9, color: { argb: 'FF666666' } });
     header(su, 4, t.sumCols, [5, 14, 12, 18, 6, 9, 9, 9, 8, 5, 12, 10, 9, 9, 9, 9, 7, 7, 7, 7, 6, 8, 9, 60, 46]);
     list.forEach((o, i) => {
@@ -338,7 +359,7 @@
     /* 관리도 */
     const ch = wb.addWorksheet(S.chart, { views: [{ showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
     ch.getColumn(1).width = 2;
-    ch.getCell('B1').value = S.chart + ' — ' + t.half(opt.year, opt.half); ch.getCell('B1').font = F({ bold: true, size: 14 });
+    ch.getCell('B1').value = S.chart + ' — ' + t.half(opt); ch.getCell('B1').font = F({ bold: true, size: 14 });
     ch.getCell('B2').value = t.chartNote; ch.getCell('B2').font = F({ size: 9, color: { argb: 'FF666666' } });
     const cp = cpkPng(list, lang); let y = 3;
     ch.addImage(wb.addImage({ base64: cp.url, extension: 'png' }), { tl: { col: 1, row: y }, ext: { width: cp.w * .8, height: cp.h * .8 } });
@@ -395,7 +416,7 @@
       say((lang === 'en' ? 'English' : '한국어') + ' 엑셀 만드는 중…');
       const wb = await book(D, opt, lang), buf = await wb.xlsx.writeBuffer();
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-      a.download = T[lang].file(opt.cust, opt.year, opt.half); document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      a.download = T[lang].file(opt.cust, opt); document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     }
     return D.items.reduce((a, o) => a + o.noho.length, 0);
   }
