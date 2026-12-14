@@ -165,7 +165,7 @@
       const opt = { cust: dw.querySelector('#rpC').value, ...per,
         sc: dw.querySelector('[name=rpS]:checked').value === 'sc', lang: dw.querySelector('[name=rpL]:checked').value };
       btn.disabled = true;
-      try { const nn = await build(opt, (t) => msg.textContent = t); msg.innerHTML = '✅ 내려받기 완료' + (nn ? `<br><span class="b">⚠️ 호기 미기재 검사 ${nn}건은 계산에서 뺐습니다 — 「호기 미기재」 시트 확인 후 호기 입력</span>` : ''); }
+      try { const nn = await build(opt, (t) => msg.textContent = t); msg.innerHTML = '✅ 내려받기 완료' + (nn ? `<br><span class="b">⚠️ 호기 미기재 검사 ${nn}건은 계산에서 뺐습니다</span> → <a href="spc_ho.html?cust=${encodeURIComponent(opt.cust)}&from=${opt.from}&to=${opt.to}" target="_blank">🏷️ 호기 입력하러 가기</a>` : ''); }
       catch (err) { msg.innerHTML = '<span class="b">' + esc(err.message) + '</span>'; }
       btn.disabled = false;
     };

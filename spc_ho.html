@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=9"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🏷️ 호기 미기재 입력 v1.0</title>
+<!-- 호기 미기재 입력 v1.0 — 호기(ho)가 비어 있는 출하검사에 호기를 사후 입력 (SPC 보고서는 호기 표기 필수)
+     - 고객사·기간을 고르면 호기 없는 검사를 날짜·품번군(IW/OW 묶음)별로 보여 줌
+     - 한 검사에 측정 세트가 2개(같은 날 2개 호기 생산) 있으면 세트마다 호기를 따로 고름 → 2번째 세트는 새 검사로 분리 저장
+     - 참고: 6/17 이후 호기가 적힌 검사의 호기별 특별특성 평균
+     자료: qc_shipping_inspection · qc_shipping_measurement · qc_part · qc_part_spec (쓰기 기록은 audit.js) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#f4f6fb;--card:#fff;--card2:#f8fafc;--line:#e8ecf3;--line2:#d5dbe6;--tx:#0f172a;--tx2:#334155;--sub:#64748b;--dim:#94a3b8;
+  --blue:#4f46e5;--blue-soft:#eef2ff;--green:#059669;--green-soft:#ecfdf5;--amber:#d97706;--amber-soft:#fffbeb;--red:#dc2626;--red-soft:#fef2f2;
+  --shadow:0 1px 2px rgba(15,23,42,.04),0 6px 20px rgba(15,23,42,.05)}
+body{font-family:Pretendard,-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;padding-bottom:90px;font-size:14px;letter-spacing:-.01em}
+button,input,select{font-family:inherit;font-size:14px}
+input,select{border:1px solid var(--line2);border-radius:10px;padding:6px 10px;background:#fff;color:var(--tx)}
+.top{position:sticky;top:0;z-index:5;background:rgba(255,255,255,.9);backdrop-filter:saturate(1.6) blur(10px);border-bottom:1px solid var(--line);padding:12px 24px}
+.topin{max-width:1300px;margin:0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.top h1{font-size:19px;font-weight:800;display:flex;gap:10px;align-items:center;margin-right:auto}
+.top h1 small{font-size:11.5px;color:var(--sub);font-weight:500;background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
+.btn{border:1px solid var(--line2);background:#fff;color:var(--tx2);border-radius:999px;padding:7px 14px;cursor:pointer;font-weight:600;text-decoration:none;display:inline-flex;gap:6px;align-items:center}
+.btn:hover{border-color:var(--blue);color:var(--blue)}.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}.btn:disabled{opacity:.5;cursor:default}
+.wrap{max-width:1300px;margin:0 auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px;box-shadow:var(--shadow)}
+.card h2{font-size:15px;font-weight:800;margin-bottom:8px;display:flex;gap:8px;align-items:center}
+.card h2 small{font-size:12px;color:var(--sub);font-weight:500}
+.note{font-size:12.5px;color:var(--sub);line-height:1.7}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}
+.kpi .k{font-size:12px;color:var(--sub);font-weight:600}.kpi .v{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{color:var(--sub);font-size:12px;font-weight:700;background:var(--card2);position:sticky;top:61px;z-index:1}
+tr.chg td{background:#f5f7ff}tr.done td{background:var(--green-soft)}
+.pc{display:inline-block;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;background:var(--card2);border:1px solid var(--line);color:var(--tx2);margin-right:3px}
+.set{display:flex;align-items:center;gap:8px;padding:3px 0}.set+.set{border-top:1px dashed var(--line)}
+.set b{font-size:11.5px;color:var(--sub);width:42px}
+.set .xv{font-size:12px;color:var(--tx2);min-width:260px}
+.set select{padding:4px 8px;font-weight:700}
+.set select.on{border-color:var(--blue);background:var(--blue-soft);color:var(--blue)}
+.ref td,.ref th{position:static;padding:5px 8px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.95);border-top:1px solid var(--line);padding:10px 24px;z-index:6}
+.barin{max-width:1300px;margin:0 auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.b{color:var(--red)}.g{color:var(--green)}.w{color:var(--amber)}
+.empty{padding:30px;text-align:center;color:var(--sub)}
+.toast{position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 18px;border-radius:999px;z-index:50;font-size:13px}
+label.chk{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--tx2);cursor:pointer}
+[hidden]{display:none!important}
+@media (max-width:760px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.top,.bar{padding:10px 14px}.wrap{padding:12px}.set .xv{min-width:0}th{top:0}}
+</style>
+</head>
+<body>
+<div class="top"><div class="topin">
+  <h1>🏷️ 호기 미기재 입력 <small>v1.0 · SPC 보고서 호기 표기 필수</small></h1>
+  <select id="fCust"></select>
+  <input type="date" id="fFrom"> ~ <input type="date" id="fTo">
+  <button class="btn" id="btnLoad">조회</button>
+  <a class="btn" href="spc.html" target="_blank">📈 SPC</a>
+</div></div>
+
+<div class="wrap">
+  <div class="kpis">
+    <div class="kpi"><div class="k">호기 없는 검사</div><div class="v b" id="kAll">—</div></div>
+    <div class="kpi"><div class="k">입력할 줄 (날짜·품번군)</div><div class="v" id="kRows">—</div></div>
+    <div class="kpi"><div class="k">측정 세트 2개인 검사</div><div class="v w" id="kDup">—</div></div>
+    <div class="kpi"><div class="k">이번에 고른 호기</div><div class="v" id="kSel" style="color:var(--blue)">0</div></div>
+  </div>
+  <div class="card">
+    <h2>참고: 호기별 특별특성 평균 <small id="refInfo">호기가 적힌 검사 기준</small></h2>
+    <div id="ref" class="note">불러오는 중…</div>
+  </div>
+  <div class="card" style="padding:0">
+    <div style="padding:14px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+      <label class="chk"><input type="checkbox" id="optPair" checked> IW·OW 같은 날은 한 줄로 (같은 호기)</label>
+      <span class="note">세트가 2개면 세트마다 호기를 고릅니다. 2번째 세트는 새 검사로 나뉘어 저장됩니다.</span>
+    </div>
+    <table><thead><tr><th style="width:32px"><input type="checkbox" id="chkAll"></th><th>검사일</th><th>품번</th><th>측정 세트 · 특별특성 X̄ · 호기</th></tr></thead><tbody id="tb"><tr><td colspan="4" class="empty">불러오는 중…</td></tr></tbody></table>
+  </div>
+  <p class="note">· 실제 생산 호기는 작업일보·금형 이력으로 확인하고 고르세요. 위 「참고」 평균은 확인을 돕는 값일 뿐 호기를 정해 주지 않습니다.<br>
+  · 저장하면 검사의 호기(ho)만 바뀌고 측정값은 그대로입니다. 저장 기록은 접속·수정 기록(audit)에 남습니다.</p>
+</div>
+
+<div class="bar"><div class="barin">
+  <span class="note"><b id="nChk">0</b>줄 선택 →</span>
+  <select id="bulkHo"><option value="">호기</option></select>
+  <select id="bulkSet"><option value="1">세트 1</option><option value="2">세트 2</option><option value="all">모든 세트</option></select>
+  <button class="btn" id="btnBulk">선택한 줄에 적용</button>
+  <span style="flex:1"></span>
+  <span class="note" id="saveInfo"></span>
+  <button class="btn pri" id="btnSave" disabled>💾 저장</button>
+</div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const SB_URL = 'https://omngtyewdaqpphnzeate.supabase.co';
+const SB_KEY = 'sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D';
+const H = { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const kst = (d = new Date()) => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 10);
+const fx = (v, d = 3) => v == null || !isFinite(v) ? '—' : (+v).toFixed(d);
+const isSC = (s) => !!(s && String(s).trim() && !/[가-힣]/.test(s));
+function toast(m) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, 2800); }
+async function api(path, opt = {}) {
+  const r = await fetch(SB_URL + '/rest/v1/' + path, { ...opt, headers: { ...H, 'Content-Type': 'application/json', Prefer: 'return=representation', ...(opt.headers || {}) } });
+  const t = await r.text(); if (!r.ok) throw new Error(r.status + ' ' + t.slice(0, 200)); return t ? JSON.parse(t) : null;
+}
+const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+/* 고객사 이름 통일 (spc.html 과 같음) */
+const CUST_ORDER = ['SKF SBC', 'SKF Seal', '부강스프링', '세동', '진양오일씰', '일진', '우창산업'];
+function custOf(c) { const s = String(c || '').trim(); if (!s) return '미지정';
+  if (/SBC|RACEWAY/i.test(s)) return 'SKF SBC'; if (/SKF/i.test(s)) return 'SKF Seal'; if (/부강/.test(s)) return '부강스프링';
+  if (/진양/.test(s)) return '진양오일씰'; if (/우창/.test(s)) return '우창산업'; return s; }
+const grp = (pn) => String(pn).replace(/^(IW|OW)-/, '');
+const vals = (m) => [m.x1, m.x2, m.x3, m.x4, m.x5, m.x6, m.x7, m.x8, m.x9, m.x10, m.x11, m.x12].filter(v => v != null && v !== '').map(Number).filter(isFinite);
+const mean = (a) => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+
+let PARTS = [], SPEC = new Map(), INSP = [], ROWS = [], HOS = [], GHO = new Map();
+
+async function init() {
+  const q = new URLSearchParams(location.search);
+  PARTS = await api('qc_part?select=id,part_number,part_name,customer&is_active=eq.true') || [];
+  const cs = [...new Set(PARTS.map(p => custOf(p.customer)))].sort((a, b) => (CUST_ORDER.indexOf(a) + 1 || 99) - (CUST_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
+  $('fCust').innerHTML = cs.map(c => `<option>${esc(c)}</option>`).join('');
+  $('fCust').value = q.get('cust') || 'SKF SBC';
+  $('fFrom').value = q.get('from') || (kst().slice(0, 4) + '-01-01'); $('fTo').value = q.get('to') || kst();
+  load();
+}
+
+async function load() {
+  const cust = $('fCust').value, from = $('fFrom').value, to = $('fTo').value;
+  $('tb').innerHTML = '<tr><td colspan="4" class="empty">불러오는 중…</td></tr>'; $('ref').textContent = '불러오는 중…';
+  const parts = PARTS.filter(p => custOf(p.customer) === cust), pid = parts.map(p => p.id);
+  if (!pid.length) { $('tb').innerHTML = '<tr><td colspan="4" class="empty">품번이 없습니다.</td></tr>'; return; }
+  const PN = new Map(parts.map(p => [p.id, p]));
+  try {
+    // 특별특성 항목 (표시·참고용)
+    SPEC = new Map();
+    for (const c of chunk(pid, 80)) (await api(`qc_part_spec?select=id,part_id,item_no,item_name,special_char,lsl,usl&part_id=in.(${c})&is_visual=not.is.true`) || []).forEach(s => SPEC.set(s.id, s));
+    // 호기 없는 검사
+    INSP = [];
+    for (const c of chunk(pid, 80)) INSP.push(...(await api(`qc_shipping_inspection?select=id,part_id,inspection_date,inspection_time,lot_no,inspector&ho=is.null&part_id=in.(${c})&inspection_date=gte.${from}&inspection_date=lte.${to}&order=inspection_date,id`) || []));
+    // 측정값 (id 순서 = 입력 순서 → 같은 항목이 두 번 나오면 2번째 세트)
+    const ms = [];
+    for (const c of chunk(INSP.map(i => i.id), 40)) ms.push(...(await api(`qc_shipping_measurement?select=id,inspection_id,spec_id,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12&inspection_id=in.(${c})&order=id`) || []));
+    const byI = new Map(INSP.map(i => [i.id, i]));
+    INSP.forEach(i => { i.p = PN.get(i.part_id); i.sets = []; });
+    const seen = new Map();
+    ms.forEach(m => { const i = byI.get(m.inspection_id); if (!i) return; const k = m.inspection_id + ':' + m.spec_id, n = (seen.get(k) || 0); seen.set(k, n + 1);
+      (i.sets[n] = i.sets[n] || []).push(m); });
+    INSP.forEach(i => { if (!i.sets.length) i.sets = [[]]; });
+    // 참고: 호기가 적힌 검사의 호기별 특별특성 평균 (최근 1년)
+    await loadRef(parts);
+  } catch (e) { $('tb').innerHTML = `<tr><td colspan="4" class="empty b">불러오지 못했습니다: ${esc(e.message)}</td></tr>`; return; }
+  build();
+}
+
+async function loadRef(parts) {
+  const pid = parts.map(p => p.id), since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
+  const scIds = [...SPEC.values()].filter(s => isSC(s.special_char) && s.lsl != null && s.usl != null).map(s => s.id);
+  const ins = [];
+  for (const c of chunk(pid, 80)) ins.push(...(await api(`qc_shipping_inspection?select=id,part_id,ho&ho=not.is.null&part_id=in.(${c})&inspection_date=gte.${since}`) || []));
+  const hoOf = new Map(ins.map(i => [i.id, +i.ho]));
+  HOS = [...new Set(ins.map(i => +i.ho))].sort((a, b) => a - b);
+  GHO = new Map(); // 품번군 → 쓴 호기
+  ins.forEach(i => { const p = parts.find(x => x.id === i.part_id); if (!p) return; const g = grp(p.part_number); if (!GHO.has(g)) GHO.set(g, new Set()); GHO.get(g).add(+i.ho); });
+  if (!scIds.length || !ins.length) { $('ref').textContent = '호기가 적힌 특별특성 검사가 없습니다.'; return; }
+  const acc = new Map();
+  for (const c of chunk(ins.map(i => i.id), 60)) {
+    const ms = await api(`qc_shipping_measurement?select=inspection_id,spec_id,x1,x2,x3,x4,x5&inspection_id=in.(${c})&spec_id=in.(${scIds})`) || [];
+    ms.forEach(m => { const v = vals(m); if (!v.length) return; const k = m.spec_id + '|' + hoOf.get(m.inspection_id), o = acc.get(k) || { s: 0, n: 0 }; o.s += mean(v); o.n++; acc.set(k, o); });
+  }
+  const specs = [...new Set([...acc.keys()].map(k => +k.split('|')[0]))].map(id => SPEC.get(id)).filter(Boolean)
+    .sort((a, b) => grp(parts.find(p => p.id === a.part_id).part_number).localeCompare(grp(parts.find(p => p.id === b.part_id).part_number)) || a.part_id - b.part_id);
+  const hs = [...new Set([...acc.keys()].map(k => +k.split('|')[1]))].sort((a, b) => a - b);
+  $('refInfo').textContent = `호기가 적힌 검사 기준 · 최근 1년 · 회차 X̄ 평균 (괄호 = 회차 수)`;
+  $('ref').innerHTML = `<div style="overflow:auto"><table class="ref"><thead><tr><th>품번 · 항목</th><th>규격</th>${hs.map(h => `<th style="text-align:right">${h}호기</th>`).join('')}</tr></thead><tbody>${specs.map(s => {
+    const p = parts.find(x => x.id === s.part_id);
+    return `<tr><td>${esc(p.part_number)} · ${esc(s.item_name)} <span class="pc">${esc(s.special_char)}</span></td><td>${+s.lsl} ~ ${+s.usl}</td>${hs.map(h => { const o = acc.get(s.id + '|' + h); return `<td style="text-align:right">${o ? fx(o.s / o.n) + ` <span class="note">(${o.n})</span>` : '<span class="note">—</span>'}</td>`; }).join('')}</tr>`; }).join('')}</tbody></table></div>`;
+}
+
+function build() {
+  const pair = $('optPair').checked, m = new Map();
+  INSP.forEach(i => { const k = i.inspection_date + '|' + (pair ? grp(i.p.part_number) : i.p.part_number); if (!m.has(k)) m.set(k, []); m.get(k).push(i); });
+  ROWS = [...m.entries()].map(([k, ins]) => ({ k, d: k.split('|')[0], g: k.split('|')[1], ins: ins.sort((a, b) => a.p.part_number.localeCompare(b.p.part_number)), nSet: Math.max(...ins.map(i => i.sets.length)), pick: [] }));
+  ROWS.sort((a, b) => a.d.localeCompare(b.d) || a.g.localeCompare(b.g));
+  $('kAll').textContent = INSP.length; $('kRows').textContent = ROWS.length; $('kDup').textContent = INSP.filter(i => i.sets.length > 1).length;
+  const all = [...new Set([...HOS])].sort((a, b) => a - b);
+  $('bulkHo').innerHTML = '<option value="">호기</option>' + all.map(h => `<option value="${h}">${h}호기</option>`).join('') + '<option value="?">직접 입력…</option>';
+  draw();
+}
+function hoOpts(g, v) {
+  const used = [...(GHO.get(grp(g)) || [])].sort((a, b) => a - b), rest = HOS.filter(h => !used.includes(h));
+  const extra = v && !used.includes(+v) && !rest.includes(+v) ? [+v] : [];
+  return '<option value="">— 호기 —</option>' + (used.length ? `<optgroup label="이 품번을 만든 호기">${used.map(h => `<option value="${h}"${+v === h ? ' selected' : ''}>${h}호기</option>`).join('')}</optgroup>` : '')
+    + `<optgroup label="그 밖의 호기">${[...rest, ...extra].map(h => `<option value="${h}"${+v === h ? ' selected' : ''}>${h}호기</option>`).join('')}<option value="?">직접 입력…</option></optgroup>`;
+}
+function setText(r, s) {
+  // 세트의 특별특성 X̄ (품번별)
+  return r.ins.map(i => { const ms = (i.sets[s] || []).filter(m => { const sp = SPEC.get(m.spec_id); return sp && isSC(sp.special_char); });
+    const t = ms.map(m => { const sp = SPEC.get(m.spec_id), v = mean(vals(m)); return v == null ? '' : `${esc(sp.item_name.replace(/\s*\[.*\]/, ''))} ${fx(v)}`; }).filter(Boolean).join(', ');
+    return `<span class="pc">${esc(i.p.part_number.slice(0, 2))}</span>${t || '<span class="note">특별특성 값 없음</span>'}`; }).join(' &nbsp; ');
+}
+function draw() {
+  if (!ROWS.length) { $('tb').innerHTML = '<tr><td colspan="4" class="empty g">✅ 호기가 빠진 검사가 없습니다.</td></tr>'; count(); return; }
+  $('tb').innerHTML = ROWS.map((r, ri) => `<tr data-r="${ri}" class="${r.saved ? 'done' : r.pick.some(Boolean) ? 'chg' : ''}">
+    <td><input type="checkbox" class="ck"${r.ck ? ' checked' : ''}${r.saved ? ' disabled' : ''}></td>
+    <td style="white-space:nowrap"><b>${r.d.slice(5)}</b></td>
+    <td>${r.ins.map(i => `<span class="pc">${esc(i.p.part_number)}</span>`).join('')}</td>
+    <td>${Array.from({ length: r.nSet }, (_, s) => `<div class="set">${r.nSet > 1 ? `<b>세트 ${s + 1}</b>` : ''}<span class="xv">${setText(r, s)}</span>
+      ${r.saved ? `<b class="g" style="width:auto">✔ ${r.pick[s] || r.pick[0]}호기</b>` : `<select data-s="${s}" class="${r.pick[s] ? 'on' : ''}">${hoOpts(r.g, r.pick[s])}</select>`}</div>`).join('')}</td></tr>`).join('');
+  count();
+}
+function count() {
+  const n = ROWS.filter(r => !r.saved && r.pick.slice(0, r.nSet).filter(Boolean).length === r.nSet).length, part = ROWS.filter(r => !r.saved && r.pick.some(Boolean) && r.pick.slice(0, r.nSet).filter(Boolean).length < r.nSet).length;
+  $('kSel').textContent = n; $('nChk').textContent = ROWS.filter(r => r.ck && !r.saved).length;
+  $('btnSave').disabled = !n; $('saveInfo').innerHTML = n ? `${n}줄 저장 준비${part ? ` · <span class="w">세트 호기가 덜 고른 줄 ${part}개는 빼고 저장</span>` : ''}` : (part ? `<span class="w">세트마다 호기를 모두 골라야 저장됩니다</span>` : '');
+}
+function askHo() { const v = prompt('호기 번호 (숫자)'); if (v == null) return null; const n = parseInt(v, 10); if (!(n > 0 && n < 1000)) { toast('숫자로 입력하세요'); return null; } if (!HOS.includes(n)) { HOS.push(n); HOS.sort((a, b) => a - b); } return n; }
+
+$('tb').onchange = (e) => {
+  const tr = e.target.closest('tr[data-r]'); if (!tr) return; const r = ROWS[+tr.dataset.r];
+  if (e.target.classList.contains('ck')) { r.ck = e.target.checked; count(); return; }
+  if (e.target.dataset.s != null) { let v = e.target.value; if (v === '?') { v = askHo(); if (v == null) { draw(); return; } } r.pick[+e.target.dataset.s] = v ? +v : null; draw(); }
+};
+$('chkAll').onchange = (e) => { ROWS.forEach(r => { if (!r.saved) r.ck = e.target.checked; }); draw(); };
+$('btnBulk').onclick = () => {
+  let v = $('bulkHo').value; if (!v) { toast('호기를 고르세요'); return; } if (v === '?') { v = askHo(); if (v == null) return; }
+  const tg = ROWS.filter(r => r.ck && !r.saved); if (!tg.length) { toast('왼쪽 칸으로 줄을 고르세요'); return; }
+  const w = $('bulkSet').value;
+  tg.forEach(r => { for (let s = 0; s < r.nSet; s++) if (w === 'all' || +w === s + 1) r.pick[s] = +v; });
+  draw(); toast(`${tg.length}줄에 ${v}호기`);
+};
+$('optPair').onchange = () => { if (ROWS.some(r => r.pick.some(Boolean) && !r.saved) && !confirm('고른 호기가 지워집니다. 계속할까요?')) { $('optPair').checked = !$('optPair').checked; return; } build(); };
+$('btnLoad').onclick = load; $('fCust').onchange = load;
+
+/* 저장: 세트 1(또는 모든 세트가 같은 호기) → 검사의 ho 수정
+         세트 2 이후가 다른 호기 → 검사를 복사해 새 검사(ho=그 호기)를 만들고 그 세트의 측정값을 옮김 */
+$('btnSave').onclick = async () => {
+  const tg = ROWS.filter(r => !r.saved && r.pick.slice(0, r.nSet).filter(Boolean).length === r.nSet);
+  const nSplit = tg.reduce((a, r) => a + r.ins.filter(i => i.sets.length > 1 && new Set(r.pick.slice(0, i.sets.length)).size > 1).length, 0);
+  if (!confirm(`${tg.length}줄(검사 ${tg.reduce((a, r) => a + r.ins.length, 0)}건)에 호기를 저장합니다.${nSplit ? `\n세트별 호기가 다른 검사 ${nSplit}건은 2번째 세트를 새 검사로 나눕니다.` : ''}`)) return;
+  const btn = $('btnSave'); btn.disabled = true; let ok = 0, fail = 0;
+  for (const r of tg) {
+    try {
+      for (const i of r.ins) {
+        const hs = r.pick.slice(0, Math.max(1, i.sets.length));
+        await api(`qc_shipping_inspection?id=eq.${i.id}&ho=is.null`, { method: 'PATCH', body: JSON.stringify({ ho: hs[0] }) });
+        for (let s = 1; s < i.sets.length; s++) {
+          if (hs[s] === hs[0] || !(i.sets[s] || []).length) continue;
+          const [src] = await api(`qc_shipping_inspection?id=eq.${i.id}&select=*`);
+          const cp = { ...src }; delete cp.id; delete cp.created_at;
+          cp.ho = hs[s]; cp.remark = [src.remark, `세트${s + 1} 분리 (원본 검사 #${i.id}, 호기 사후 입력)`].filter(Boolean).join(' / ');
+          const [nw] = await api('qc_shipping_inspection', { method: 'POST', body: JSON.stringify(cp) });
+          await api(`qc_shipping_measurement?id=in.(${i.sets[s].map(m => m.id)})&inspection_id=eq.${i.id}`, { method: 'PATCH', body: JSON.stringify({ inspection_id: nw.id }) });
+        }
+      }
+      r.saved = true; r.ck = false; ok++;
+    } catch (e) { fail++; console.error(e); toast('저장 실패: ' + e.message); }
+  }
+  draw(); toast(`저장 ${ok}줄${fail ? ` · 실패 ${fail}줄` : ''}`);
+  $('kAll').textContent = ROWS.filter(r => !r.saved).reduce((a, r) => a + r.ins.length, 0);
+};
+init().catch(e => { $('tb').innerHTML = `<tr><td colspan="4" class="empty b">불러오지 못했습니다: ${esc(e.message)}</td></tr>`; });
+</script>
+</body>
+</html>
