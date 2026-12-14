@@ -200,7 +200,11 @@
     }
     await Promise.all([worker(), worker(), worker(), worker()]);
     out.sort((a, b) => items.indexOf(a.x) - items.indexOf(b.x));
-    out.forEach(o => {
+    out.forEach(prep);
+    return { from, to, items: out };
+  }
+  /* 항목 하나: 호기 있는 부분군만으로 계산 · 호기별 · 월별 */
+  function prep(o) {
       const x = o.x;
       o.rows = o.ser.filter(s => s.ho != null && s.ho !== '');
       o.noho = o.ser.filter(s => s.ho == null || s.ho === '');
@@ -211,8 +215,12 @@
       o.byHo = o.hos.map(h => { const rs = o.rows.filter(r => +r.ho === h); return { h, rows: rs, L: calc(rs, x) }; });
       const mon = new Map(); o.rows.forEach(r => { const k = String(r.d).slice(0, 7) + '|' + r.ho; if (!mon.has(k)) mon.set(k, []); mon.get(k).push(r); });
       o.byMon = [...mon.entries()].sort().map(([k, rs]) => ({ m: k.split('|')[0], h: +k.split('|')[1], rows: rs }));
-    });
-    return { from, to, items: out };
+      return o;
+  }
+  /* spc.html 상세 화면·과제 등록용: 미달이면 [원인, 대책] 초안 */
+  function analyze(x, ser, lang = 'ko') {
+    const o = prep({ x, ser: (ser || []).map(s => ({ ...s, vals: (s.vals || []).map(Number) })) });
+    return { o, ok: o.ok, met: !!(o.ok && o.L.cpk != null && o.L.cpk >= o.req), fix: cause(o, lang) };
   }
 
   /* 미달 원인 · 대책 자동 초안 */
@@ -443,5 +451,5 @@
     return D.items.reduce((a, o) => a + o.noho.length, 0);
   }
 
-  window.spcReport = { open: dialog, build, collect };
+  window.spcReport = { open: dialog, build, collect, analyze };
 })();
