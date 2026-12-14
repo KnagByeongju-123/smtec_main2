@@ -4,7 +4,7 @@
 <script src="audit.js?v=9"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>📡 실시간 공정능력 v1.1</title>
+<title>📡 실시간 공정능력 v1.2</title>
 <!-- 실시간 공정능력 감지 v1.0 — 지금 각 호기에 걸린 품번(MES 설비 상태)의 최근 30회 검사값으로 Cpk·관리도 이상을 자동 감지, 2분마다 새로고침
      IATF 16949 9.1.1.1 · 8.5.1 · 특별특성 1.67
      자료: rpc spc_live (machine_status → qc_mes_item_map → qc_part · qc_shipping_inspection/measurement) -->
@@ -71,6 +71,15 @@ th,td{padding:8px 9px;border-bottom:1px solid var(--line);text-align:left;white-
 th{color:var(--sub);font-size:12px;font-weight:700;background:var(--card2);position:sticky;top:0}
 td.n,th.n{text-align:right}
 tr.cl{cursor:pointer}tr.cl:hover td{background:#f8f9ff}
+/* v1.2 고객사 분류 */
+.custs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.custs .cb{border:1px solid var(--line2);background:#fff;color:var(--tx2);border-radius:999px;padding:6px 13px;cursor:pointer;font-weight:700;font-size:13px;display:inline-flex;gap:6px;align-items:center}
+.custs .cb b{font-size:11.5px;font-weight:700;background:var(--card2);color:var(--sub);border-radius:999px;padding:0 7px}
+.custs .cb .x{color:var(--red);background:var(--red-soft)}.custs .cb .y{color:var(--amber);background:var(--amber-soft)}
+.custs .cb.on{background:var(--blue);border-color:var(--blue);color:#fff}.custs .cb.on b{background:rgba(255,255,255,.22);color:#fff}
+.gh{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:15px;font-weight:800;color:var(--tx2);margin-top:6px}
+.gh::after{content:"";flex:1;height:1px;background:var(--line2)}
+.gh small{font-size:12px;font-weight:600;color:var(--sub)}
 [hidden]{display:none!important}
 @media (max-width:760px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.top{padding:10px 14px}.wrap{padding:14px}.live{margin-left:0}}
 </style>
@@ -78,7 +87,7 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:#f8f9ff}
 <body>
 <div class="top">
   <div class="topin">
-    <h1>📡 실시간 공정능력 <small>v1.1 · 지금 생산 중인 품번 · 최근 30회 검사 기준</small></h1>
+    <h1>📡 실시간 공정능력 <small>v1.2 · 지금 생산 중인 품번 · 고객사별 · 최근 30회 검사 기준</small></h1>
     <span class="live"><span class="dot"></span><span id="liveTxt">불러오는 중…</span></span>
     <label class="chk"><input type="checkbox" id="onlyRun"> 가동 중만</label>
     <button class="btn" id="btnRef">⟳ 새로고침</button>
@@ -87,6 +96,7 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:#f8f9ff}
 </div>
 
 <div class="wrap">
+  <div class="custs" id="custs"></div>
   <div class="kpis" id="kpis">
     <div class="kpi on" data-f="all" style="--c:var(--blue)"><div class="k">감시 호기</div><div class="v" id="kAll">—</div><div class="d" id="kRun">—</div></div>
     <div class="kpi" data-f="alarm" style="--c:var(--red)"><div class="k">🚨 규격 이탈</div><div class="v b" id="kAlarm">—</div><div class="d">최근 검사에 규격 밖 측정값</div></div>
@@ -146,7 +156,14 @@ function calc(rows, it) {
 
 // 감시에서 뺀 호기 (2026-11-20 28호기 삭제 — 사용자 요청)
 const EXCLUDE = [28];
-let DATA = null, MACH = [], FILTER = 'all', OPEN = null, prevAlarm = new Set();
+let DATA = null, MACH = [], FILTER = 'all', OPEN = null, prevAlarm = new Set(), CUST = '';
+/* v1.2 고객사 분류 — MES 고객사 표기(SKF 씰·RACEWAY·부강 등)를 품번 마스터 이름으로 맞춤 */
+const CUST_ORDER = ['SKF Seal', 'SKF SBC', '부강스프링', '세동', '진양오일씰', '일진', '우창산업'];
+function custOf(c) { const s = String(c || '').trim(); if (!s) return '미지정';
+  if (/SBC|RACEWAY/i.test(s)) return 'SKF SBC'; if (/SKF/i.test(s)) return 'SKF Seal'; if (/부강/.test(s)) return '부강스프링';
+  if (/진양/.test(s)) return '진양오일씰'; if (/우창/.test(s)) return '우창산업'; return s; }
+const custRank = (c) => { const i = CUST_ORDER.indexOf(c); return i < 0 ? 90 + (c === '미지정' ? 9 : 0) : i; };
+try { CUST = localStorage.getItem('spc_live_cust') || ''; } catch (e) {}
 function evalMachine(m) {
   const items = [];
   (m.parts || []).forEach(pid => {
@@ -169,7 +186,7 @@ function evalMachine(m) {
   // 판정 순서: 데이터 없음/오래됨 → 규격 이탈(빨강) → 관리 이탈(주황) → 공정능력 미달 → 양호
   const level = !valid.length ? 'nodata' : ageH > 72 ? 'stale' : items.some(x => x.alarm) ? 'alarm' : items.some(x => x.watch) ? 'watch'
     : valid.some(x => x.L.cpk < need(x.it)) ? 'cap' : 'ok';
-  return { ...m, items, worst, lastAt, ageH, level, nBad: valid.filter(x => x.L.cpk < need(x.it)).length, nItems: valid.length };
+  return { ...m, cust: custOf(m.customer), items, worst, lastAt, ageH, level, nBad: valid.filter(x => x.L.cpk < need(x.it)).length, nItems: valid.length };
 }
 const ORDER = { alarm: 0, watch: 1, cap: 2, ok: 3, stale: 4, nodata: 5 };
 function ago(s) {
@@ -192,14 +209,23 @@ function spark(x) {
 }
 function render() {
   const only = $('onlyRun').checked;
-  let L = MACH.filter(m => !only || m.producing);
+  const L0 = MACH.filter(m => !only || m.producing);
+  const cm = new Map(); L0.forEach(m => { const o = cm.get(m.cust) || { n: 0, a: 0, w: 0 }; o.n++; if (m.level === 'alarm') o.a++; else if (m.level === 'watch' || m.level === 'cap') o.w++; cm.set(m.cust, o); });
+  if (CUST && !cm.has(CUST) && !MACH.some(m => m.cust === CUST)) CUST = '';
+  const tot = { n: L0.length, a: L0.filter(m => m.level === 'alarm').length, w: L0.filter(m => m.level === 'watch' || m.level === 'cap').length };
+  $('custs').innerHTML = '<span class="note" style="font-weight:700;margin-right:2px">고객사</span>' + [['', tot], ...[...cm.entries()].sort((a, b) => custRank(a[0]) - custRank(b[0]) || a[0].localeCompare(b[0]))].map(([c, o]) =>
+    `<button class="cb${c === CUST ? ' on' : ''}" data-c="${esc(c)}">${c ? esc(c) : '전체'} <b>${o.n}대</b>${o.a ? `<b class="x" title="규격 이탈">🚨${o.a}</b>` : ''}${o.w ? `<b class="y" title="관리 이탈·능력 미달">${o.w}</b>` : ''}</button>`).join('');
+  let L = L0.filter(m => !CUST || m.cust === CUST);
   const cnt = (lv) => L.filter(m => m.level === lv).length;
   $('kAll').textContent = L.length; $('kRun').textContent = '가동 중 ' + L.filter(m => m.producing).length + '대 · 데이터 없음 ' + cnt('nodata');
   $('kAlarm').textContent = cnt('alarm'); $('kWatch').textContent = cnt('watch'); $('kCap').textContent = cnt('cap'); $('kStale').textContent = cnt('stale') + cnt('nodata');
   if (FILTER !== 'all') L = L.filter(m => FILTER === 'stale' ? (m.level === 'stale' || m.level === 'nodata') : m.level === FILTER);
-  L.sort((a, b) => (b.producing - a.producing) || (ORDER[a.level] - ORDER[b.level]) || (+a.mc - +b.mc));
+  L.sort((a, b) => (CUST ? 0 : custRank(a.cust) - custRank(b.cust) || a.cust.localeCompare(b.cust)) || (b.producing - a.producing) || (ORDER[a.level] - ORDER[b.level]) || (+a.mc - +b.mc));
   if (!L.length) { $('grid').innerHTML = '<div class="empty">해당하는 호기가 없습니다.</div>'; return; }
+  let prevC = null;
   $('grid').innerHTML = L.map(m => {
+    let gh = '';
+    if (!CUST && m.cust !== prevC) { prevC = m.cust; const g = L.filter(x => x.cust === m.cust); gh = `<div class="gh">${esc(m.cust)} <small>${g.length}대 · 가동 ${g.filter(x => x.producing).length}</small></div>`; }
     const w = m.worst, g = w ? w.g : 'dm';
     const stale = m.level === 'stale';
     const als = stale ? '' : m.items.filter(x => x.alarm || x.watch).sort((a, b) => b.alarm - a.alarm).slice(0, 3).map(x => {
@@ -208,7 +234,7 @@ function render() {
     const nTrend = stale ? 0 : m.items.filter(x => x.trend && !x.alarm && !x.watch).length;
     const lvTxt = { alarm: ['b', '🚨 규격 이탈'], watch: ['w', '⚠️ 관리 이탈'], cap: ['', '공정능력 미달'], ok: ['g', '양호'], stale: ['', '검사 지연'], nodata: ['', '데이터 없음'] }[m.level];
     const capBar = m.nItems ? `<div style="display:flex;height:6px;border-radius:999px;overflow:hidden;background:var(--line)"><i style="width:${(m.nItems - m.nBad) / m.nItems * 100}%;background:var(--green)"></i><i style="width:${m.nBad / m.nItems * 100}%;background:#f87171"></i></div><div class="foot" style="margin-top:-4px"><span>기준 충족 ${m.nItems - m.nBad} / ${m.nItems}항목</span>${nTrend ? `<span>추세 주의 ${nTrend}</span>` : ''}</div>` : '';
-    return `<div class="mc ${m.level === 'alarm' ? 'alarm' : ''} ${m.producing ? '' : 'idle'}" data-mc="${m.mc}">
+    return gh + `<div class="mc ${m.level === 'alarm' ? 'alarm' : ''} ${m.producing ? '' : 'idle'}" data-mc="${m.mc}">
       <div class="mh"><div class="ho">${+m.mc}호기 <span class="st ${m.producing ? 'run' : 'off'}"><i></i>${m.producing ? '가동 중' : '대기'}</span></div><span class="pill ${lvTxt[0]}">${lvTxt[1]}</span></div>
       <div class="pn">${esc(m.item_code)} <span>${esc(m.item_name || '')}</span></div>
       ${w ? `<div class="cpk"><div><div class="lbl">최저 Cpk (${m.items.length}항목 중 미달 ${m.nBad})</div><div class="big ${g}">${fx(w.L.cpk)}</div></div><div class="worst">${esc(w.it.name)}${isSC(w.it.sc) ? '<span class="tag">' + esc(w.it.sc) + '</span>' : ''}<br><span class="dm">기준 ${need(w.it)} · ${w.scope}</span></div></div>
@@ -221,7 +247,7 @@ function openDrawer(mc) {
   const m = MACH.find(x => x.mc === mc); if (!m) return; OPEN = mc;
   const rows = m.items.slice().sort((a, b) => (b.alarm - a.alarm) || ((a.L && a.L.cpk != null ? a.L.cpk : 99) - (b.L && b.L.cpk != null ? b.L.cpk : 99)));
   $('dwIn').innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h2 style="font-size:20px;font-weight:800">${+m.mc}호기 · ${esc(m.item_code)}</h2><button class="btn" id="dwClose">✕ 닫기</button></div>
-    <div class="note">${esc(m.item_name || '')} · ${esc(m.customer || '')} · ${m.producing ? '가동 중' : '대기'}${m.lot ? ' · LOT ' + esc(m.lot) : ''}${m.heat ? ' · HEAT ' + esc(m.heat) : ''} · ${esc(ago(m.lastAt))}</div>
+    <div class="note">${esc(m.item_name || '')} · ${esc(m.cust)} · ${m.producing ? '가동 중' : '대기'}${m.lot ? ' · LOT ' + esc(m.lot) : ''}${m.heat ? ' · HEAT ' + esc(m.heat) : ''} · ${esc(ago(m.lastAt))}</div>
     <div class="card" style="padding:0;overflow:auto"><table><thead><tr><th>항목</th><th class="n">규격</th><th class="n">최근 X̄</th><th class="n">Cpk</th><th class="n">Ppk</th><th class="n">회차</th><th>상태</th></tr></thead><tbody>${rows.map(x => {
       const L = x.L, it = x.it, spec = +it.lsl === 0 ? '≤ ' + (+it.usl) : (+it.lsl) + ' ~ ' + (+it.usl);
       const lastX = L ? L.xb[L.xb.length - 1] : null, dd = Math.min(4, Math.max(2, (String(it.usl).split('.')[1] || '').length + 1));
@@ -236,6 +262,7 @@ function openDrawer(mc) {
 $('dw').onclick = (e) => { if (e.target === $('dw')) { $('dw').hidden = true; OPEN = null; } const tr = e.target.closest('tr.cl'); if (tr) window.open('spc.html?part=' + tr.dataset.p + '&item=' + tr.dataset.i, '_blank'); };
 $('grid').onclick = (e) => { const c = e.target.closest('.mc'); if (c) openDrawer(c.dataset.mc); };
 document.querySelectorAll('.kpi').forEach(k => k.onclick = () => { FILTER = k.dataset.f; document.querySelectorAll('.kpi').forEach(x => x.classList.toggle('on', x === k)); render(); });
+$('custs').onclick = (e) => { const b = e.target.closest('.cb'); if (!b) return; CUST = b.dataset.c; try { localStorage.setItem('spc_live_cust', CUST); } catch (e2) {} render(); };
 $('onlyRun').onchange = () => { try { localStorage.setItem('spc_live_only', $('onlyRun').checked ? '1' : ''); } catch (e) {} render(); };
 
 let timer = null, nextAt = 0;
@@ -246,7 +273,7 @@ async function load() {
     MACH = (DATA.machines || []).filter(m => !EXCLUDE.includes(+m.mc)).map(evalMachine);
     // 새로 이상이 생긴 호기는 제목에 표시
     const now = new Set(MACH.filter(m => m.level === 'alarm').map(m => m.mc)), fresh = [...now].filter(x => !prevAlarm.has(x));
-    document.title = (now.size ? '🚨(' + now.size + ') ' : '') + '📡 실시간 공정능력 v1.1';
+    document.title = (now.size ? '🚨(' + now.size + ') ' : '') + '📡 실시간 공정능력 v1.2';
     prevAlarm = now; render(); if (OPEN) openDrawer(OPEN);
     nextAt = Date.now() + 120000;
     if (fresh.length && prevAlarm.size) { try { navigator.vibrate && navigator.vibrate(200); } catch (e) {} }
