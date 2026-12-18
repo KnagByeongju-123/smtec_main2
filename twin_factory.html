@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>트윈팩토리 3D v13.55 - 안내방송 멘트 통일</title>
+<title>트윈팩토리 3D v13.56 - 검사 미실시 설비 안내방송</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;}
@@ -115,7 +115,7 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
 <body>
 <div class="hdr">
   <div class="hdr-top">
-    <h1>🏭 트윈팩토리 3D<span class="v">v13.55</span></h1>
+    <h1>🏭 트윈팩토리 3D<span class="v">v13.56</span></h1>
     <div class="live"><span class="dot" id="dot"></span><span id="upd">연결 중…</span> · <span id="cd">30</span>s</div>
   </div>
   <div class="sum">
@@ -167,8 +167,11 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibOn" style="margin:0"> 방송 사용</label>
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibVoice" style="margin:0"> 🔊 음성방송 (2회)</label>
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibDisp" style="margin:0"> 📟 호기 디스플레이에도 표시 (미완료 호기)</label>
+    <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibMiss" style="margin:0"> ⚠️ 검사 미실시 설비 반복 안내</label>
+    <div class="ib-row"><label style="width:44px">간격(분)</label><input type="number" id="ibMissMin" min="3" max="60" style="flex:1;background:#1a2030;color:#cfd8e3;border:1px solid #2a3550;border-radius:6px;padding:4px;font-size:12px"></div>
     <div style="display:flex;gap:6px;margin-top:6px">
       <button onclick="ibTest()" style="flex:1;background:#39435c;color:#cfd8e3;border:0;border-radius:6px;padding:7px 0;font-size:11px">방송 테스트</button>
+      <button onclick="ibMissTest()" style="flex:1;background:#39435c;color:#cfd8e3;border:0;border-radius:6px;padding:7px 0;font-size:11px">미실시 테스트</button>
       <button onclick="ibSaveCfg()" style="flex:1;background:#b07d2f;color:#fff;border:0;border-radius:6px;padding:7px 0;font-size:12px">방송 저장</button>
     </div>
   </div>
@@ -2113,13 +2116,15 @@ async function sendAutoDisplayMsgs(){
    · 호기 디스플레이 표시(선택): 해당 검사가 완료(O)가 아닌 가동 호기에 andon_msg 1건 — SENTLOG로 여러 PC 중복 방지
    · 설정: Supabase twin_eng id=3 + localStorage 백업
    · 브라우저 정책상 음성은 화면을 한 번 누른 뒤부터 나옴 (우하단 🔇 → 🔊) */
-var IB_DEF={on:true,voice:true,disp:true,t:['08:10','13:10','16:30','18:30']};
+var IB_DEF={on:true,voice:true,disp:true,miss:true,missMin:10,t:['08:10','13:10','16:30','18:30']};
 var IB_PH=['초물','중물','종물','종물'], IB_COL=['inspect_top','inspect_mid','inspect_bottom','inspect_bottom'];
 var IB=JSON.parse(JSON.stringify(IB_DEF)), _ibAudio=null, _ibTimer=null;
 function ibToday(){var n=new Date();return n.getFullYear()+'-'+(n.getMonth()+1)+'-'+n.getDate()}
 function ibFill(){for(var i=0;i<4;i++){var e=document.getElementById('ibT'+i);if(e)e.value=(IB.t||[])[i]||''}
-  ['On','Voice','Disp'].forEach(function(k){var e=document.getElementById('ib'+k);if(e)e.checked=!!IB[k.toLowerCase()]})}
+  ['On','Voice','Disp','Miss'].forEach(function(k){var e=document.getElementById('ib'+k);if(e)e.checked=k==='Miss'?IB.miss!==false:!!IB[k.toLowerCase()]});
+  var mm=document.getElementById('ibMissMin');if(mm)mm.value=IB.missMin||10;}
 function ibRead(){IB={on:document.getElementById('ibOn').checked,voice:document.getElementById('ibVoice').checked,disp:document.getElementById('ibDisp').checked,
+  miss:document.getElementById('ibMiss').checked,missMin:Math.max(3,Math.min(60,+document.getElementById('ibMissMin').value||10)),
   t:[0,1,2,3].map(function(i){return document.getElementById('ibT'+i).value||''})}}
 async function ibLoadCfg(){
   var got=false;
@@ -2131,7 +2136,8 @@ async function ibSaveCfg(){
   ibRead(); localStorage.setItem('twin_insp_bc',JSON.stringify(IB));
   try{var r=await fetch(SB_URL+'/rest/v1/twin_eng?on_conflict=id',{method:'POST',headers:Object.assign({},sbH,{'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify({id:3,data:IB})});
     if(!r.ok){alert('저장 실패: '+r.status+' '+(await r.text()));return}}catch(e){alert('저장 오류: '+e);return}
-  alert('🔔 안내방송 저장됨\n'+IB.t.map(function(t,i){return (i===3?'종물(잔업)':IB_PH[i])+' '+(t||'방송 안 함')}).join('\n')+(IB.on?'':'\n(방송 사용 꺼짐)'));
+  alert('🔔 안내방송 저장됨\n'+IB.t.map(function(t,i){return (i===3?'종물(잔업)':IB_PH[i])+' '+(t||'방송 안 함')}).join('\n')
+    +'\n검사 미실시 안내: '+(IB.miss?IB.missMin+'분마다':'안 함')+(IB.on?'':'\n(방송 사용 꺼짐)'));
 }
 /* 음성·소리 잠금 해제 (브라우저는 사용자가 한 번 누른 뒤부터 소리 허용) */
 function ibUnlock(say){
@@ -2164,7 +2170,7 @@ function ibShow(ph,col,test,quiet){
   var say=ph+'검사 시간입니다. '+ph+'검사를 실시해 주세요.';
   var pend=runs.filter(function(d){return d[col]!=='O'});
   document.getElementById('ibTag').textContent=test?'🔔 안내방송 테스트':'🔔 품질 안내방송';
-  document.getElementById('ibMsg').textContent=msg; document.getElementById('ibSub').textContent=sub;
+  document.getElementById('ibMsg').textContent=msg; document.getElementById('ibMsg').style.fontSize=''; document.getElementById('ibSub').textContent=sub;
   document.getElementById('ibHos').innerHTML=runs.length?runs.map(function(d){var v=d[col],ok=v==='O';
     return '<span class="ib-ho '+(ok?'ok':(v==='N'?'ng':''))+'">'+hoOf(d.machine_name)+'호기 '+(ok?'완료':v==='N'?'미실시':'대기')+'</span>'}).join(''):'<span class="ib-ho">가동 설비 없음</span>';
   document.getElementById('ibFoot').textContent=test?'화면을 누르면 닫힙니다':
@@ -2233,7 +2239,40 @@ function ibTick(){
     if(IB.disp)ibDisplay(IB_PH[i],IB_COL[i],i,runs);
   }
 }
-setInterval(function(){ibTick();ibFollow();ibBtnState()},20000);
+/* v13.56: 검사 미실시(MES 초·중·종물 'N') 가동 설비 반복 안내 — 시각과 무관하게, 미실시 설비가 있으면 설정 간격마다 화면+음성
+   · 대상: 가동(machine_status='N') · 가상설비 제외 · MES 갱신 30분 이내 (서버 현장디스플레이 알림과 같은 기준)
+   · 정시 안내방송이 떠 있는 동안은 쉬고, 화면은 60초 뒤 자동으로 닫힘 */
+var _ibMissAt=0; try{_ibMissAt=+localStorage.getItem('twin_ib_miss_at')||0}catch(e){}
+var IB_MCOL=[['inspect_top','초물'],['inspect_mid','중물'],['inspect_bottom','종물']];
+function ibMissList(){
+  var lim=Date.now()-30*60000, out=[];
+  ibRuns().forEach(function(d){if(d.updated_at&&new Date(d.updated_at).getTime()<lim)return;
+    var ph=IB_MCOL.filter(function(c){return d[c[0]]==='N'}).map(function(c){return c[1]});
+    if(ph.length)out.push({ho:hoOf(d.machine_name),ph:ph})});
+  return out.sort(function(a,b){return a.ho-b.ho});
+}
+function ibMissShow(list,test){
+  var ov=document.getElementById('ibOv');
+  document.getElementById('ibTag').textContent=test?'⚠️ 미실시 안내 테스트':'⚠️ 검사 미실시 안내';
+  var mE=document.getElementById('ibMsg'); mE.textContent='검사 미실시 설비'; mE.style.fontSize='clamp(36px,6vw,110px)';
+  document.getElementById('ibSub').textContent='해당 호기는 검사를 실시하고 MES에 입력하세요';
+  document.getElementById('ibHos').innerHTML=list.map(function(x){return '<span class="ib-ho ng">'+x.ho+'호기 '+x.ph.join('·')+' 미실시</span>'}).join('')||'<span class="ib-ho">미실시 설비 없음</span>';
+  document.getElementById('ibFoot').textContent='화면을 누르면 닫힙니다 · '+(IB.missMin||10)+'분마다 다시 안내';
+  ov.classList.add('show'); clearTimeout(_ibTimer); _ibTimer=setTimeout(function(){ov.classList.remove('show')},60000);
+  ibChime();
+  if(IB.voice&&list.length){var t=list.slice(0,6).map(function(x){return x.ho+'호기 '+x.ph.join(', ')+'검사'}).join('. ');
+    setTimeout(function(){ibSpeak('검사 미실시 설비 안내입니다. '+t+(list.length>6?' 외 '+(list.length-6)+'대':'')+' 미실시입니다. 검사를 실시해 주세요.',1)},2200)}
+}
+function ibMissTick(){
+  if(!IB||!IB.on||IB.miss===false)return;
+  if(_ibAct&&document.getElementById('ibOv').classList.contains('show'))return;   // 정시 안내 중
+  if(Date.now()-_ibMissAt<(IB.missMin||10)*60000)return;
+  var list=ibMissList(); if(!list.length)return;
+  _ibMissAt=Date.now(); try{localStorage.setItem('twin_ib_miss_at',String(_ibMissAt))}catch(e){}
+  ibMissShow(list,false);
+}
+function ibMissTest(){ibRead();ibUnlock(false);var l=ibMissList();ibMissShow(l.length?l:[{ho:4,ph:['초물']}],true)}
+setInterval(function(){ibTick();ibFollow();ibMissTick();ibBtnState()},20000);
 
 // 탭 위치(헤더 높이 아래)
 function placeTabs(){var h=document.querySelector('.hdr').offsetHeight;document.querySelector('.tabs').style.top=(h+8)+'px';document.querySelector('.ctrls').style.top=(h+8)+'px'}
