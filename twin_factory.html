@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>트윈팩토리 3D v13.60 - 품질 동영상 기능 삭제</title>
+<title>트윈팩토리 3D v13.61 - 초·중·종물 안내 제외 호기</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;}
@@ -169,6 +169,7 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibDisp" style="margin:0"> 📟 호기 디스플레이에도 표시 (미완료 호기)</label>
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibMiss" style="margin:0"> ⚠️ 일상점검·검사 미실시 설비 반복 안내</label>
     <div class="ib-row"><label style="width:44px">간격(분)</label><input type="number" id="ibMissMin" min="3" max="60" style="flex:1;background:#1a2030;color:#cfd8e3;border:1px solid #2a3550;border-radius:6px;padding:4px;font-size:12px"></div>
+    <div class="ib-row" title="MES 고장 등으로 초·중·종물 입력이 안 되는 호기. 초·중·종물 방송·미실시 안내·현장 디스플레이 알림에서 빠집니다 (일상점검 안내는 그대로)"><label style="width:44px;line-height:1.1">검사 제외</label><input type="text" id="ibSkip" placeholder="예) 47,48 (MES 고장 호기)" style="flex:1;background:#1a2030;color:#cfd8e3;border:1px solid #2a3550;border-radius:6px;padding:4px;font-size:12px"></div>
     <div style="display:flex;gap:6px;margin-top:6px">
       <button onclick="ibTest()" style="flex:1;background:#39435c;color:#cfd8e3;border:0;border-radius:6px;padding:7px 0;font-size:11px">방송 테스트</button>
       <button onclick="ibMissTest()" style="flex:1;background:#39435c;color:#cfd8e3;border:0;border-radius:6px;padding:7px 0;font-size:11px">미실시 테스트</button>
@@ -2122,9 +2123,14 @@ var IB=JSON.parse(JSON.stringify(IB_DEF)), _ibAudio=null, _ibTimer=null;
 function ibToday(){var n=new Date();return n.getFullYear()+'-'+(n.getMonth()+1)+'-'+n.getDate()}
 function ibFill(){for(var i=0;i<4;i++){var e=document.getElementById('ibT'+i);if(e)e.value=(IB.t||[])[i]||''}
   ['On','Voice','Disp','Miss'].forEach(function(k){var e=document.getElementById('ib'+k);if(e)e.checked=k==='Miss'?IB.miss!==false:!!IB[k.toLowerCase()]});
-  var mm=document.getElementById('ibMissMin');if(mm)mm.value=IB.missMin||10;}
+  var mm=document.getElementById('ibMissMin');if(mm)mm.value=IB.missMin||10;
+  var sk=document.getElementById('ibSkip');if(sk)sk.value=(IB.skip||[]).join(',');}
+/* v13.61: 초·중·종물 제외 호기 (MES 고장 등) — 정시 방송·완료 추적·미실시 안내·서버 디스플레이 알림(send_insp_alerts)에서 제외, 일상점검은 그대로 */
+function ibParseSkip(v){var o=[];String(v||'').split(/[^0-9]+/).forEach(function(x){var n=parseInt(x,10);if(!isNaN(n)&&o.indexOf(n)<0)o.push(n)});return o.sort(function(a,b){return a-b})}
+function ibSkipped(ho){return (IB.skip||[]).map(Number).indexOf(Number(ho))>=0}
 function ibRead(){IB={on:document.getElementById('ibOn').checked,voice:document.getElementById('ibVoice').checked,disp:document.getElementById('ibDisp').checked,
   miss:document.getElementById('ibMiss').checked,missMin:Math.max(3,Math.min(60,+document.getElementById('ibMissMin').value||10)),
+  skip:ibParseSkip(document.getElementById('ibSkip').value),
   t:[0,1,2,3].map(function(i){return document.getElementById('ibT'+i).value||''})}}
 async function ibLoadCfg(){
   var got=false;
@@ -2137,7 +2143,7 @@ async function ibSaveCfg(){
   try{var r=await fetch(SB_URL+'/rest/v1/twin_eng?on_conflict=id',{method:'POST',headers:Object.assign({},sbH,{'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify({id:3,data:IB})});
     if(!r.ok){alert('저장 실패: '+r.status+' '+(await r.text()));return}}catch(e){alert('저장 오류: '+e);return}
   alert('🔔 안내방송 저장됨\n'+IB.t.map(function(t,i){return (i===3?'종물(잔업)':IB_PH[i])+' '+(t||'방송 안 함')}).join('\n')
-    +'\n검사 미실시 안내: '+(IB.miss?IB.missMin+'분마다':'안 함')+(IB.on?'':'\n(방송 사용 꺼짐)'));
+    +'\n검사 미실시 안내: '+(IB.miss?IB.missMin+'분마다':'안 함')+'\n초·중·종물 제외 호기: '+((IB.skip||[]).length?IB.skip.map(function(h){return h+'호기'}).join(', '):'없음')+(IB.on?'':'\n(방송 사용 꺼짐)'));
 }
 /* 음성·소리 잠금 해제 (브라우저는 사용자가 한 번 누른 뒤부터 소리 허용) */
 function ibUnlock(say){
@@ -2159,7 +2165,7 @@ function ibSpeak(text,times){
   var vs=speechSynthesis.getVoices().filter(function(v){return /ko/i.test(v.lang)});
   for(var i=0;i<times;i++){var u=new SpeechSynthesisUtterance(text);u.lang='ko-KR';u.rate=0.95;if(vs.length)u.voice=vs[0];speechSynthesis.speak(u)}
 }
-function ibRuns(){return (cachedData||[]).filter(function(d){return d&&d.machine_status==='N'&&!d.is_virtual&&hoOf(d.machine_name)!=null})}
+function ibRuns(all){return (cachedData||[]).filter(function(d){return d&&d.machine_status==='N'&&!d.is_virtual&&hoOf(d.machine_name)!=null&&(all||!ibSkipped(hoOf(d.machine_name)))})}
 /* v13.52: 방송 후 가동 호기가 모두 완료(O)될 때까지 알림창 유지 — 누르면 3분간 숨김 후 다시 표시, 음성은 5분마다 미완료 호기 재안내 */
 var _ibAct=null, _ibSnooze=0, _ibLastVoice=0;
 try{var _a=JSON.parse(localStorage.getItem('twin_ib_act')||'null');if(_a&&_a.d===ibToday())_ibAct=_a}catch(e){}
@@ -2246,8 +2252,8 @@ var _ibMissAt=0; try{_ibMissAt=+localStorage.getItem('twin_ib_miss_at')||0}catch
 var IB_MCOL=[['inspect_top','초물'],['inspect_mid','중물'],['inspect_bottom','종물']];
 function ibMissList(){
   var lim=Date.now()-30*60000, out=[];
-  ibRuns().forEach(function(d){if(d.updated_at&&new Date(d.updated_at).getTime()<lim)return;
-    var ho=hoOf(d.machine_name), ph=IB_MCOL.filter(function(c){return d[c[0]]==='N'}).map(function(c){return c[1]});
+  ibRuns(true).forEach(function(d){if(d.updated_at&&new Date(d.updated_at).getTime()<lim)return;
+    var ho=hoOf(d.machine_name), ph=ibSkipped(ho)?[]:IB_MCOL.filter(function(c){return d[c[0]]==='N'}).map(function(c){return c[1]});
     if(!(inspByHo[ho]&&inspByHo[ho].chkDone))ph.unshift('일상점검');   // v13.57: 설비 일상점검 미실시 (p_machine_check 오늘 기록 없음 · '비가동' 등록 제외)
     if(ph.length)out.push({ho:ho,ph:ph})});
   return out.sort(function(a,b){return a.ho-b.ho});
