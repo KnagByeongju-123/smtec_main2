@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>트윈팩토리 3D v13.56 - 검사 미실시 설비 안내방송</title>
+<title>트윈팩토리 3D v13.57 - 일상점검·검사 미실시 안내방송</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;}
@@ -115,7 +115,7 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
 <body>
 <div class="hdr">
   <div class="hdr-top">
-    <h1>🏭 트윈팩토리 3D<span class="v">v13.56</span></h1>
+    <h1>🏭 트윈팩토리 3D<span class="v">v13.57</span></h1>
     <div class="live"><span class="dot" id="dot"></span><span id="upd">연결 중…</span> · <span id="cd">30</span>s</div>
   </div>
   <div class="sum">
@@ -167,7 +167,7 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibOn" style="margin:0"> 방송 사용</label>
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibVoice" style="margin:0"> 🔊 음성방송 (2회)</label>
     <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibDisp" style="margin:0"> 📟 호기 디스플레이에도 표시 (미완료 호기)</label>
-    <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibMiss" style="margin:0"> ⚠️ 검사 미실시 설비 반복 안내</label>
+    <label class="ib-row" style="cursor:pointer"><input type="checkbox" id="ibMiss" style="margin:0"> ⚠️ 일상점검·검사 미실시 설비 반복 안내</label>
     <div class="ib-row"><label style="width:44px">간격(분)</label><input type="number" id="ibMissMin" min="3" max="60" style="flex:1;background:#1a2030;color:#cfd8e3;border:1px solid #2a3550;border-radius:6px;padding:4px;font-size:12px"></div>
     <div style="display:flex;gap:6px;margin-top:6px">
       <button onclick="ibTest()" style="flex:1;background:#39435c;color:#cfd8e3;border:0;border-radius:6px;padding:7px 0;font-size:11px">방송 테스트</button>
@@ -2247,21 +2247,24 @@ var IB_MCOL=[['inspect_top','초물'],['inspect_mid','중물'],['inspect_bottom'
 function ibMissList(){
   var lim=Date.now()-30*60000, out=[];
   ibRuns().forEach(function(d){if(d.updated_at&&new Date(d.updated_at).getTime()<lim)return;
-    var ph=IB_MCOL.filter(function(c){return d[c[0]]==='N'}).map(function(c){return c[1]});
-    if(ph.length)out.push({ho:hoOf(d.machine_name),ph:ph})});
+    var ho=hoOf(d.machine_name), ph=IB_MCOL.filter(function(c){return d[c[0]]==='N'}).map(function(c){return c[1]});
+    if(!(inspByHo[ho]&&inspByHo[ho].chkDone))ph.unshift('일상점검');   // v13.57: 설비 일상점검 미실시 (p_machine_check 오늘 기록 없음 · '비가동' 등록 제외)
+    if(ph.length)out.push({ho:ho,ph:ph})});
   return out.sort(function(a,b){return a.ho-b.ho});
 }
 function ibMissShow(list,test){
   var ov=document.getElementById('ibOv');
-  document.getElementById('ibTag').textContent=test?'⚠️ 미실시 안내 테스트':'⚠️ 검사 미실시 안내';
-  var mE=document.getElementById('ibMsg'); mE.textContent='검사 미실시 설비'; mE.style.fontSize='clamp(36px,6vw,110px)';
-  document.getElementById('ibSub').textContent='해당 호기는 검사를 실시하고 MES에 입력하세요';
+  document.getElementById('ibTag').textContent=test?'⚠️ 미실시 안내 테스트':'⚠️ 점검·검사 미실시 안내';
+  var mE=document.getElementById('ibMsg'); mE.textContent='미실시 설비'; mE.style.fontSize='clamp(36px,6vw,110px)';
+  document.getElementById('ibSub').textContent='해당 호기는 일상점검·검사를 실시하고 입력하세요';
   document.getElementById('ibHos').innerHTML=list.map(function(x){return '<span class="ib-ho ng">'+x.ho+'호기 '+x.ph.join('·')+' 미실시</span>'}).join('')||'<span class="ib-ho">미실시 설비 없음</span>';
   document.getElementById('ibFoot').textContent='화면을 누르면 닫힙니다 · '+(IB.missMin||10)+'분마다 다시 안내';
   ov.classList.add('show'); clearTimeout(_ibTimer); _ibTimer=setTimeout(function(){ov.classList.remove('show')},60000);
   ibChime();
-  if(IB.voice&&list.length){var t=list.slice(0,6).map(function(x){return x.ho+'호기 '+x.ph.join(', ')+'검사'}).join('. ');
-    setTimeout(function(){ibSpeak('검사 미실시 설비 안내입니다. '+t+(list.length>6?' 외 '+(list.length-6)+'대':'')+' 미실시입니다. 검사를 실시해 주세요.',1)},2200)}
+  if(IB.voice&&list.length){var t=list.slice(0,6).map(function(x){return x.ho+'호기 '+x.ph.map(function(p){return p==='일상점검'?p:p+'검사'}).join(', ')}).join('. ');
+    var hasChk=list.some(function(x){return x.ph.indexOf('일상점검')>=0}), hasIns=list.some(function(x){return x.ph.some(function(p){return p!=='일상점검'})});
+    var act=hasChk&&hasIns?'일상점검과 검사를':hasChk?'일상점검을':'검사를';
+    setTimeout(function(){ibSpeak('미실시 설비 안내입니다. '+t+(list.length>6?' 외 '+(list.length-6)+'대':'')+' 미실시입니다. '+act+' 실시해 주세요.',1)},2200)}
 }
 function ibMissTick(){
   if(!IB||!IB.on||IB.miss===false)return;
@@ -2271,7 +2274,7 @@ function ibMissTick(){
   _ibMissAt=Date.now(); try{localStorage.setItem('twin_ib_miss_at',String(_ibMissAt))}catch(e){}
   ibMissShow(list,false);
 }
-function ibMissTest(){ibRead();ibUnlock(false);var l=ibMissList();ibMissShow(l.length?l:[{ho:4,ph:['초물']}],true)}
+function ibMissTest(){ibRead();ibUnlock(false);var l=ibMissList();ibMissShow(l.length?l:[{ho:4,ph:['일상점검','초물']}],true)}
 setInterval(function(){ibTick();ibFollow();ibMissTick();ibBtnState()},20000);
 
 // 탭 위치(헤더 높이 아래)
