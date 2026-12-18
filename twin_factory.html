@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>트윈팩토리 3D v13.51 - 초·중·종물 안내방송</title>
+<title>트윈팩토리 3D v13.52 - 초·중·종물 안내방송(완료까지 유지)</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;}
@@ -114,7 +114,7 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
 <body>
 <div class="hdr">
   <div class="hdr-top">
-    <h1>🏭 트윈팩토리 3D<span class="v">v13.51</span></h1>
+    <h1>🏭 트윈팩토리 3D<span class="v">v13.52</span></h1>
     <div class="live"><span class="dot" id="dot"></span><span id="upd">연결 중…</span> · <span id="cd">30</span>s</div>
   </div>
   <div class="sum">
@@ -2152,20 +2152,53 @@ function ibSpeak(text,times){
   var vs=speechSynthesis.getVoices().filter(function(v){return /ko/i.test(v.lang)});
   for(var i=0;i<times;i++){var u=new SpeechSynthesisUtterance(text);u.lang='ko-KR';u.rate=0.95;if(vs.length)u.voice=vs[0];speechSynthesis.speak(u)}
 }
-function ibShow(ph,col,test){
-  var runs=(cachedData||[]).filter(function(d){return d&&d.machine_status==='N'&&!d.is_virtual&&hoOf(d.machine_name)!=null});
+function ibRuns(){return (cachedData||[]).filter(function(d){return d&&d.machine_status==='N'&&!d.is_virtual&&hoOf(d.machine_name)!=null})}
+/* v13.52: 방송 후 가동 호기가 모두 완료(O)될 때까지 알림창 유지 — 누르면 3분간 숨김 후 다시 표시, 음성은 5분마다 미완료 호기 재안내 */
+var _ibAct=null, _ibSnooze=0, _ibLastVoice=0;
+try{var _a=JSON.parse(localStorage.getItem('twin_ib_act')||'null');if(_a&&_a.d===ibToday())_ibAct=_a}catch(e){}
+function ibSetAct(a){_ibAct=a;_ibSnooze=0;try{a?localStorage.setItem('twin_ib_act',JSON.stringify(a)):localStorage.removeItem('twin_ib_act')}catch(e){}}
+function ibShow(ph,col,test,quiet){
+  var runs=ibRuns();
   var msg=ph+'검사 시간입니다', sub=ph==='초물'?'가동 설비는 초물검사(5EA) 합격 후 양산하세요':ph+'검사(5EA)를 진행하고 MES에 입력하세요';
+  var pend=runs.filter(function(d){return d[col]!=='O'});
   document.getElementById('ibTag').textContent=test?'🔔 안내방송 테스트':'🔔 품질 안내방송';
   document.getElementById('ibMsg').textContent=msg; document.getElementById('ibSub').textContent=sub;
   document.getElementById('ibHos').innerHTML=runs.length?runs.map(function(d){var v=d[col],ok=v==='O';
     return '<span class="ib-ho '+(ok?'ok':(v==='N'?'ng':''))+'">'+hoOf(d.machine_name)+'호기 '+(ok?'완료':v==='N'?'미실시':'대기')+'</span>'}).join(''):'<span class="ib-ho">가동 설비 없음</span>';
+  document.getElementById('ibFoot').textContent=test?'화면을 누르면 닫힙니다':
+    ('미완료 '+pend.length+'대 · '+ph+'검사가 모두 완료되면 자동으로 닫힙니다 (화면을 누르면 3분간 숨김)');
   var ov=document.getElementById('ibOv'); ov.classList.add('show');
-  clearTimeout(_ibTimer); _ibTimer=setTimeout(ibClose,90000);
-  ibChime(); if(IB.voice) setTimeout(function(){ibSpeak(msg+'. '+sub+'.',2)},2200);
+  clearTimeout(_ibTimer); if(test)_ibTimer=setTimeout(ibClose,90000);
+  if(!quiet){ibChime(); _ibLastVoice=Date.now(); if(IB.voice) setTimeout(function(){ibSpeak(msg+'. '+sub+'.',2)},2200);}
   return runs;
 }
-function ibClose(){document.getElementById('ibOv').classList.remove('show');clearTimeout(_ibTimer);try{speechSynthesis.cancel()}catch(e){}}
+function ibClose(){document.getElementById('ibOv').classList.remove('show');clearTimeout(_ibTimer);try{speechSynthesis.cancel()}catch(e){}
+  if(_ibAct)_ibSnooze=Date.now()+180000;}
 function ibTest(){ibRead();ibUnlock(false);ibShow('초물','inspect_top',true)}
+/* 방송 이후 추적: 20초마다 완료 여부 확인 */
+function ibFollow(){
+  if(!_ibAct)return;
+  if(_ibAct.d!==ibToday()||!IB.on){ibSetAct(null);return}
+  var ph=IB_PH[_ibAct.i], col=IB_COL[_ibAct.i], ov=document.getElementById('ibOv');
+  var runs=ibRuns(), pend=runs.filter(function(d){return d[col]!=='O'});
+  if(!pend.length){   // 모두 완료 (또는 가동 설비 없음) → 완료 안내 후 종료
+    ibSetAct(null); clearTimeout(_ibTimer);
+    if(runs.length){
+      document.getElementById('ibTag').textContent='✅ 품질 안내방송';
+      document.getElementById('ibMsg').textContent=ph+'검사 완료';
+      document.getElementById('ibSub').textContent='가동 호기 '+runs.length+'대 모두 '+ph+'검사를 완료했습니다';
+      document.getElementById('ibHos').innerHTML=''; document.getElementById('ibFoot').textContent='잠시 후 닫힙니다';
+      ov.classList.add('show'); _ibTimer=setTimeout(function(){ov.classList.remove('show')},10000);
+    }else ov.classList.remove('show');
+    return;
+  }
+  if(Date.now()<_ibSnooze)return;
+  var again=Date.now()-_ibLastVoice>=300000;
+  ibShow(ph,col,false,true);
+  if(again){_ibLastVoice=Date.now(); ibChime();
+    if(IB.voice){var hs=pend.map(function(d){return hoOf(d.machine_name)+'호기'}).slice(0,8).join(', ');
+      setTimeout(function(){ibSpeak(ph+'검사 미완료 호기가 있습니다. '+hs+'. '+ph+'검사를 진행하세요.',1)},2200)}}
+}
 async function ibDisplay(ph,col,i,runs){
   try{
     var key=ibToday()+'|'+i+'|auto_bcast', since=new Date(Date.now()-3*3600000).toISOString();
@@ -2186,11 +2219,12 @@ function ibTick(){
     var k='twin_ib_'+ibToday()+'_'+i; if(localStorage.getItem(k))continue;
     if(!(cachedData||[]).some(function(d){return d&&d.machine_status==='N'&&!d.is_virtual}))continue;   // 가동 설비 없으면 방송 안 함 (휴일·잔업 없는 날)
     localStorage.setItem(k,'1');
+    ibSetAct({d:ibToday(),i:i});
     var runs=ibShow(IB_PH[i],IB_COL[i],false);
     if(IB.disp)ibDisplay(IB_PH[i],IB_COL[i],i,runs);
   }
 }
-setInterval(function(){ibTick();ibBtnState()},20000);
+setInterval(function(){ibTick();ibFollow();ibBtnState()},20000);
 
 // 탭 위치(헤더 높이 아래)
 function placeTabs(){var h=document.querySelector('.hdr').offsetHeight;document.querySelector('.tabs').style.top=(h+8)+'px';document.querySelector('.ctrls').style.top=(h+8)+'px'}
