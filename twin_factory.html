@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>트윈팩토리 3D v13.57 - 일상점검·검사 미실시 안내방송</title>
+<title>트윈팩토리 3D v13.58 - 일상점검/검사 미실시 분리 안내</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;}
@@ -115,7 +115,7 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
 <body>
 <div class="hdr">
   <div class="hdr-top">
-    <h1>🏭 트윈팩토리 3D<span class="v">v13.57</span></h1>
+    <h1>🏭 트윈팩토리 3D<span class="v">v13.58</span></h1>
     <div class="live"><span class="dot" id="dot"></span><span id="upd">연결 중…</span> · <span id="cd">30</span>s</div>
   </div>
   <div class="sum">
@@ -2253,18 +2253,34 @@ function ibMissList(){
   return out.sort(function(a,b){return a.ho-b.ho});
 }
 function ibMissShow(list,test){
+  /* v13.58: 일상점검 미실시 / 초·중·종물 검사 미실시를 따로 표시·따로 안내 */
   var ov=document.getElementById('ibOv');
-  document.getElementById('ibTag').textContent=test?'⚠️ 미실시 안내 테스트':'⚠️ 점검·검사 미실시 안내';
-  var mE=document.getElementById('ibMsg'); mE.textContent='미실시 설비'; mE.style.fontSize='clamp(36px,6vw,110px)';
-  document.getElementById('ibSub').textContent='해당 호기는 일상점검·검사를 실시하고 입력하세요';
-  document.getElementById('ibHos').innerHTML=list.map(function(x){return '<span class="ib-ho ng">'+x.ho+'호기 '+x.ph.join('·')+' 미실시</span>'}).join('')||'<span class="ib-ho">미실시 설비 없음</span>';
+  var chk=list.filter(function(x){return x.ph.indexOf('일상점검')>=0}).map(function(x){return x.ho});
+  var ins=list.map(function(x){return {ho:x.ho,ph:x.ph.filter(function(p){return p!=='일상점검'})}}).filter(function(x){return x.ph.length});
+  document.getElementById('ibTag').textContent=test?'⚠️ 미실시 안내 테스트':'⚠️ 미실시 설비 안내';
+  var mE=document.getElementById('ibMsg'); mE.textContent=chk.length&&ins.length?'일상점검 · 검사 미실시':chk.length?'일상점검 미실시':'검사 미실시'; mE.style.fontSize='clamp(34px,5.5vw,100px)';
+  document.getElementById('ibSub').textContent='';
+  var grp=function(title,how,chips){return '<div style="width:100%;margin-top:1.6vh"><div style="font-size:clamp(16px,1.9vw,32px);font-weight:800;color:#fde68a;margin-bottom:8px">'+title+' <span style="font-weight:600;color:#cbd5e1;font-size:.8em">— '+how+'</span></div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center">'+chips+'</div></div>'};
+  var h='';
+  if(chk.length)h+=grp('🔧 설비 일상점검 미실시','일상점검을 실시하고 입력하세요',chk.map(function(ho){return '<span class="ib-ho ng">'+ho+'호기</span>'}).join(''));
+  if(ins.length)h+=grp('🔎 초·중·종물 검사 미실시','검사를 실시하고 MES에 입력하세요',ins.map(function(x){return '<span class="ib-ho ng">'+x.ho+'호기 '+x.ph.join('·')+'</span>'}).join(''));
+  document.getElementById('ibHos').innerHTML=h||'<span class="ib-ho">미실시 설비 없음</span>';
   document.getElementById('ibFoot').textContent='화면을 누르면 닫힙니다 · '+(IB.missMin||10)+'분마다 다시 안내';
   ov.classList.add('show'); clearTimeout(_ibTimer); _ibTimer=setTimeout(function(){ov.classList.remove('show')},60000);
   ibChime();
-  if(IB.voice&&list.length){var t=list.slice(0,6).map(function(x){return x.ho+'호기 '+x.ph.map(function(p){return p==='일상점검'?p:p+'검사'}).join(', ')}).join('. ');
-    var hasChk=list.some(function(x){return x.ph.indexOf('일상점검')>=0}), hasIns=list.some(function(x){return x.ph.some(function(p){return p!=='일상점검'})});
-    var act=hasChk&&hasIns?'일상점검과 검사를':hasChk?'일상점검을':'검사를';
-    setTimeout(function(){ibSpeak('미실시 설비 안내입니다. '+t+(list.length>6?' 외 '+(list.length-6)+'대':'')+' 미실시입니다. '+act+' 실시해 주세요.',1)},2200)}
+  if(IB.voice&&(chk.length||ins.length)){
+    var say=[], more=function(a){return a.length>6?' 외 '+(a.length-6)+'대':''};
+    if(chk.length)say.push('일상점검 미실시 설비 안내입니다. '+chk.slice(0,6).map(function(ho){return ho+'호기'}).join(', ')+more(chk)+'. 일상점검을 실시해 주세요.');
+    if(ins.length)say.push('검사 미실시 설비 안내입니다. '+ins.slice(0,6).map(function(x){return x.ho+'호기 '+x.ph.join(', ')+'검사'}).join('. ')+more(ins)+'. 검사를 실시해 주세요.');
+    setTimeout(function(){ibSpeakList(say)},2200);
+  }
+}
+/* 여러 멘트를 순서대로 (앞 멘트를 끊지 않음) */
+function ibSpeakList(arr){
+  if(!window.speechSynthesis||!arr.length)return; ibSpeak(arr[0],1);
+  var vs=speechSynthesis.getVoices().filter(function(v){return /ko/i.test(v.lang)});
+  arr.slice(1).forEach(function(t){var u=new SpeechSynthesisUtterance(t);u.lang='ko-KR';u.rate=0.95;if(vs.length)u.voice=vs[0];speechSynthesis.speak(u)});
 }
 function ibMissTick(){
   if(!IB||!IB.on||IB.miss===false)return;
