@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>트윈팩토리 3D v13.61 - 초·중·종물 안내 제외 호기</title>
+<title>트윈팩토리 3D v13.62 - 가동 전환 후 10분 유예</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;}
@@ -2250,9 +2250,14 @@ function ibTick(){
    · 정시 안내방송이 떠 있는 동안은 쉬고, 화면은 60초 뒤 자동으로 닫힘 */
 var _ibMissAt=0; try{_ibMissAt=+localStorage.getItem('twin_ib_miss_at')||0}catch(e){}
 var IB_MCOL=[['inspect_top','초물'],['inspect_mid','중물'],['inspect_bottom','종물']];
+/* v13.62: 비가동→가동 전환 후 10분 유예 (서버 machine_run_state.since — 서버 디스플레이 알림과 같은 기준) */
+var _ibRunSince={};
+async function ibLoadRunSince(){try{var r=await sbGet('machine_run_state','select=ho,since');var m={};(r||[]).forEach(function(x){m[x.ho]=new Date(x.since).getTime()});_ibRunSince=m}catch(e){}}
+function ibGrace(ho){var t=_ibRunSince[ho];return t&&Date.now()-t<10*60000}
 function ibMissList(){
   var lim=Date.now()-30*60000, out=[];
   ibRuns(true).forEach(function(d){if(d.updated_at&&new Date(d.updated_at).getTime()<lim)return;
+    if(ibGrace(hoOf(d.machine_name)))return;   // 가동 시작 10분 안 → 아직 안내 안 함
     var ho=hoOf(d.machine_name), ph=ibSkipped(ho)?[]:IB_MCOL.filter(function(c){return d[c[0]]==='N'}).map(function(c){return c[1]});
     if(!(inspByHo[ho]&&inspByHo[ho].chkDone))ph.unshift('일상점검');   // v13.57: 설비 일상점검 미실시 (p_machine_check 오늘 기록 없음 · '비가동' 등록 제외)
     if(ph.length)out.push({ho:ho,ph:ph})});
@@ -2288,10 +2293,11 @@ function ibSpeakList(arr){
   var vs=speechSynthesis.getVoices().filter(function(v){return /ko/i.test(v.lang)});
   arr.slice(1).forEach(function(t){var u=new SpeechSynthesisUtterance(t);u.lang='ko-KR';u.rate=0.95;if(vs.length)u.voice=vs[0];speechSynthesis.speak(u)});
 }
-function ibMissTick(){
+async function ibMissTick(){
   if(!IB||!IB.on||IB.miss===false)return;
   if(_ibAct&&document.getElementById('ibOv').classList.contains('show'))return;   // 정시 안내 중
   if(Date.now()-_ibMissAt<(IB.missMin||10)*60000)return;
+  await ibLoadRunSince();
   var list=ibMissList(); if(!list.length)return;
   _ibMissAt=Date.now(); try{localStorage.setItem('twin_ib_miss_at',String(_ibMissAt))}catch(e){}
   ibMissShow(list,false);
