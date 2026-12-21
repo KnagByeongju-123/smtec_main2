@@ -96,9 +96,25 @@
     let s = typeof b === 'string' ? b : (b instanceof URLSearchParams ? b.toString() : '');
     return s.length > 600 ? s.slice(0, 600) + `…(${s.length}자)` : s;
   }
+  // 출하 기록 테이블: 수정·삭제 요청에 작업자·화면을 실어 보내 DB(ship_change_log)가 변경 전 내용과 함께 남긴다
+  const WHO_TABLES = ['shipment_history', 'shipment_work', 'move_history_tj'];
+  function withWho(url, init, method) {
+    try {
+      if (method !== 'PATCH' && method !== 'DELETE' && method !== 'POST' && method !== 'PUT') return init;
+      const U = new URL(url, location.href);
+      if (U.origin !== new URL(MAIN_URL).origin) return init;
+      if (WHO_TABLES.indexOf(U.pathname.split('/rest/v1/')[1] || '') < 0) return init;
+      const u = user();
+      const h = new Headers((init && init.headers) || undefined);
+      h.set('x-tj-user', encodeURIComponent(u ? u.name : '(미로그인)'));
+      h.set('x-tj-page', encodeURIComponent(PAGE));
+      return Object.assign({}, init, { headers: h });
+    } catch (_) { return init; }
+  }
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (typeof input === 'string' && init) init = withWho(url, init, method);
     const p = origFetch(input, init);
     if (!SELF && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && url.indexOf('/rest/v1/') >= 0 && url.indexOf(AUDIT_URL) < 0) {
       let table = '', query = '';
