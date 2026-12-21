@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>📋 보고서 결재 v3.14</title>
+<title>📋 보고서 결재 v3.15</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap">
 <style>
   :root {
@@ -186,7 +186,7 @@
 <body>
 
 <div class="hdr">
-  <h1>📋 보고서 결재 v3.14</h1>
+  <h1>📋 보고서 결재 v3.15</h1>
   <p>점검표 통합 월별 결재 시스템 · 4단계 (작성·검토·확인·승인)</p>
   <div class="v">v3.13 · 페이지 로드 시 점검표·결재선 자동 로드</div>
   <div id="hdrUserBadge" class="user-badge" style="display:none">👤 -</div>
@@ -1115,6 +1115,7 @@ function swTab(i){
 // =========================================================
 let currentReport = null;
 let currentChecks = [];
+let currentRunMiss = null;   // [v3.15] 생산(MES 500타↑)했는데 일상점검 없는 설비·일 (생산설비 점검표만)
 let currentTemplate = null;     // 현재 보고서의 점검표 정보
 let currentStepForSign = 0;
 let templateCache = [];         // 점검표 마스터 캐시
@@ -1704,12 +1705,23 @@ async function openReport(id){
 
     // 점검 원본 데이터 로딩 - 1차: RPC, 2차: 폴백 직접 SELECT
     currentChecks = await loadCheckData(currentReport, currentTemplate);
+    currentRunMiss = await loadRunMiss(currentReport, currentTemplate);
     console.log(`[openReport] 점검데이터 ${currentChecks.length}건 로드`, currentChecks.slice(0,3));
 
     renderPaperReport();
     document.getElementById('tabReport').style.display='';
     swTab(2);
   }catch(e){ alert('열기 실패: '+e.message); }
+}
+
+// [v3.15] 생산했는데 일상점검 없는 설비·일 — 생산설비 일상점검표에서만 (종합현황 화면과 같은 기준: MES 500타 이상)
+async function loadRunMiss(report, tpl){
+  if((tpl && tpl.source_table) !== 'p_machine_check') return null;
+  const y = report.target_year, m = report.target_month;
+  const d1 = `${y}-${String(m).padStart(2,'0')}-01`;
+  const d2 = `${y}-${String(m).padStart(2,'0')}-${String(new Date(y, m, 0).getDate()).padStart(2,'0')}`;
+  try{ const r = await sbRpc('p_check_run_miss', {p_from: d1, p_to: d2}); return Array.isArray(r) ? r : null; }
+  catch(e){ console.warn('[loadRunMiss] 실패:', e.message); return null; }
 }
 
 // 점검 원본 데이터 로딩 (RPC 우선, 실패 시 직접 테이블 조회)
@@ -1794,7 +1806,7 @@ function pickResult(primary, raw){
 }
 
 function closeReport(){
-  currentReport = null; currentChecks = []; currentTemplate = null;
+  currentReport = null; currentChecks = []; currentTemplate = null; currentRunMiss = null;
   document.getElementById('paperArea').innerHTML = '';
   document.getElementById('actionBar').style.display='none';
   document.getElementById('tabReport').style.display='none';
@@ -1970,6 +1982,8 @@ function renderPaperReport(){
       <div class="paper-section-title">3. NG 발생 상세 (${ngList.length}건)</div>
       ${ngHtml}
 
+      ${runMissHtml()}
+
       <div class="paper-section-title">4. 월간 종합 의견</div>
       ${commentHtml}
 
@@ -2080,8 +2094,23 @@ async function saveDraft(){
 // =========================================================
 let sigCtx, sigDrawing=false, sigEmpty=true;
 
+function runMissHtml(){
+  const L = currentRunMiss;
+  if(!Array.isArray(L)) return '';
+  const esc = v => String(v==null?'':v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const title = `<div class="paper-section-title">3-1. 생산 중 일상점검 누락 (${L.length}건)</div>`;
+  if(!L.length) return title + '<div style="text-align:center;padding:10px;color:#15803d;font-weight:700;background:#dcfce7;border:1.5px solid #15803d;border-radius:4px">✓ 생산한 날은 모두 일상점검 실시 (MES 생산실적 500타 이상 기준)</div>';
+  return title + `<table class="ng-tbl"><thead><tr><th style="width:70px">일자</th><th style="width:60px">호기</th><th style="width:80px">생산(타)</th><th style="width:60px">시작</th><th style="width:120px">구분</th><th>사유·조치 (작성자 기재)</th></tr></thead><tbody>` +
+    L.map(r => `<tr><td style="text-align:center">${esc(String(r.d).slice(5))}</td><td style="text-align:center">${esc(r.ho)}호기</td><td style="text-align:right">${Number(r.shot||0).toLocaleString()}</td><td style="text-align:center">${esc(r.st||'')}</td><td class="ng-it">${r.idle ? '비가동 등록 후 생산' : '점검기록 없음'}</td><td></td></tr>`).join('') +
+    `</tbody></table><div style="font-size:10px;color:#64748b;margin-top:3px">※ MES 생산실적 500타 이상인 날 일상점검(정상·NG) 기록이 없는 설비. 사유·재발방지는 5. 개선조치 사항에 기재.</div>`;
+}
+
 function openSignModal(){
   if(!currentReport) return;
+  if(Array.isArray(currentRunMiss) && currentRunMiss.length){
+    const head = currentRunMiss.slice(0,8).map(r => `${String(r.d).slice(5)} ${r.ho}호기`).join(', ');
+    if(!confirm(`⚠ 생산 중 일상점검 누락 ${currentRunMiss.length}건이 있습니다.\n${head}${currentRunMiss.length>8?' …':''}\n\n사유·조치를 '5. 개선조치 사항'에 기재했습니까? 그대로 사인하려면 [확인]`)) return;
+  }
   const r = currentReport;
   const myPin = getMyPin();
   if(!myPin || !getMyName()){ alert('설정 탭에서 PIN/이름 입력하세요'); return; }
