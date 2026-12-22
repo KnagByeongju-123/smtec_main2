@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>트윈팩토리 3D v13.63 - 금형 점검 시기 초과 알람</title>
+<title>트윈팩토리 3D v13.64 - 금형 점검 초과 미장착 포함</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;}
@@ -114,13 +114,15 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
 #pmBar.show{display:flex}
 @media(min-width:900px){#pmBar{flex-wrap:wrap;font-size:14px}}
 #pmBar span{background:#b91c1c;border-radius:6px;padding:2px 7px}
+#pmBar b{color:#fecaca;margin-left:4px}
+#pmBar span.st{background:#5b3410;color:#fde3c0}
 #pmBar span.off{background:#4b2a2f;color:#e2c9cc}
 </style>
 </head>
 <body>
 <div class="hdr">
   <div class="hdr-top">
-    <h1>🏭 트윈팩토리 3D<span class="v">v13.63</span></h1>
+    <h1>🏭 트윈팩토리 3D<span class="v">v13.64</span></h1>
     <div class="live"><span class="dot" id="dot"></span><span id="upd">연결 중…</span> · <span id="cd">30</span>s</div>
   </div>
   <div class="sum">
@@ -1748,7 +1750,8 @@ async function openCheckSummary(){
     sec+='</div>';
     html+=sec;
   });
-  document.getElementById('chkSub').textContent=ymd+'  ·  미체크 '+totMiss+' / 로드미체크 '+totLoadMiss+' / 편차 '+totLoadBad+' / 품질 '+totQ+' / 금형점검 '+totPm;
+  var pst=pmStored(); if(pst.length)html+='<div style="margin:10px 0 16px"><div style="font-size:15px;font-weight:800;color:var(--txt);border-bottom:2px solid var(--blue);padding-bottom:5px;margin-bottom:8px">미장착 금형 점검 시기 초과</div>'+pst.map(function(x){return _chip(pmEsc(x.mold)+' '+pmItems(x),'#f59e0b')}).join('')+'</div>';
+  document.getElementById('chkSub').textContent=ymd+'  ·  미체크 '+totMiss+' / 로드미체크 '+totLoadMiss+' / 편차 '+totLoadBad+' / 품질 '+totQ+' / 금형점검 장착 '+totPm+'·미장착 '+pst.length;
   body.innerHTML=html||'<div class="empty">표시할 설비가 없습니다.</div>';
 }
 function closeCheckSummary(){ document.getElementById('chkModal').classList.remove('show'); }
@@ -2278,11 +2281,12 @@ function ibMissList(){
 /* v13.63: 금형 점검 시기 초과 — 장착 금형의 예방점검(연마·키카펀치·부품교체·수리·세척·정기보전) 타발수가 주기를 넘은 설비
    · 계산은 서버 mold_pm_over() (금형 예방점검 도래 화면·현장 디스플레이·휴대폰 알람과 같은 값) · 5분마다 갱신
    · 상단 띠: 장착 설비 전부 (비가동은 흐리게) / 전체화면·음성: 가동 중인 설비만, 음성은 1시간마다 */
-var _pmRows=[], _pmAt=0; try{_pmAt=+localStorage.getItem('twin_pm_at')||0}catch(e){}
+var _pmRows=[], _pmSt=[], _pmAt=0;   /* v13.64: _pmSt = 미장착 금형 (최근 90일 생산) */
+ try{_pmAt=+localStorage.getItem('twin_pm_at')||0}catch(e){}
 function pmEsc(v){return String(v==null?'':v).replace(/[&<>"]/g,function(c){return '&#'+c.charCodeAt(0)+';'})}
 async function pmLoad(){
-  try{var r=await fetch(SB_URL+'/rest/v1/rpc/mold_pm_over',{method:'POST',headers:Object.assign({},sbH,{'Content-Type':'application/json'}),body:'{}'});
-    if(!r.ok)return; var j=await r.json(); if(Array.isArray(j)){_pmRows=j;pmBar()}}catch(e){}
+  try{var r=await fetch(SB_URL+'/rest/v1/rpc/mold_pm_over_all',{method:'POST',headers:Object.assign({},sbH,{'Content-Type':'application/json'}),body:'{}'});
+    if(!r.ok)return; var j=await r.json(); if(Array.isArray(j)){_pmRows=j.filter(function(x){return x.ho!=null});_pmSt=j.filter(function(x){return x.ho==null});pmBar()}}catch(e){}
 }
 function pmList(runOnly){
   var m={}; _pmRows.forEach(function(x){
@@ -2292,10 +2296,14 @@ function pmList(runOnly){
     if(!m[x.ho])m[x.ho]={ho:x.ho,mold:x.mold,run:run,it:[]}; m[x.ho].it.push(x)});
   return Object.keys(m).map(function(k){return m[k]}).sort(function(a,b){return (b.run-a.run)||a.ho-b.ho});
 }
+function pmStored(){var m={},o=[];_pmSt.forEach(function(x){if(!m[x.mold]){m[x.mold]={mold:x.mold,it:[]};o.push(m[x.mold])}m[x.mold].it.push(x)});return o}
+function pmItems(x){return x.it.map(function(i){return pmEsc(i.typ)+' '+Math.round(i.pct)+'%'}).join('·')}
 function pmBar(){
   var b=document.getElementById('pmBar'), l=pmList(false); if(!b)return;
-  var h=l.length?'🛠️ 금형 점검 시기 초과 '+l.length+'대 '+l.map(function(x){return '<span class="'+(x.run?'':'off')+'">'+x.ho+'호기 '+pmEsc(x.mold)+' '+x.it.map(function(i){return pmEsc(i.typ)+' '+Math.round(i.pct)+'%'}).join('·')+(x.run?'':' (비가동)')+'</span>'}).join(''):'';
-  if(b._h===h)return; b._h=h; b.innerHTML=h; b.classList.toggle('show',!!l.length); placeTabs();
+  var st=pmStored(), tot=l.length+st.length;
+  var h=tot?'🛠️ 금형 점검 시기 초과 '+tot+'벌'+(l.length?'<b>장착 '+l.length+'</b>'+l.map(function(x){return '<span class="'+(x.run?'':'off')+'">'+x.ho+'호기 '+pmEsc(x.mold)+' '+pmItems(x)+(x.run?'':' (비가동)')+'</span>'}).join(''):'')
+    +(st.length?'<b>미장착 '+st.length+'</b>'+st.map(function(x){return '<span class="st">'+pmEsc(x.mold)+' '+pmItems(x)+'</span>'}).join(''):''):'';
+  if(b._h===h)return; b._h=h; b.innerHTML=h; b.classList.toggle('show',!!tot); placeTabs();
 }
 function ibMissShow(list,test,pmSay){
   /* v13.58: 일상점검 미실시 / 초·중·종물 검사 미실시를 따로 표시·따로 안내 */
@@ -2313,6 +2321,8 @@ function ibMissShow(list,test,pmSay){
   if(chk.length)h+=grp('🔧 설비 일상점검 미실시','일상점검을 실시하고 입력하세요',chk.map(function(ho){return '<span class="ib-ho ng">'+ho+'호기</span>'}).join(''));
   if(ins.length)h+=grp('🔎 초·중·종물 검사 미실시','검사를 실시하고 MES에 입력하세요',ins.map(function(x){return '<span class="ib-ho ng">'+x.ho+'호기 '+x.ph.join('·')+'</span>'}).join(''));
   if(pm.length)h+=grp('🛠️ 금형 점검 시기 초과','금형 점검을 요청하세요',pm.map(function(x){return '<span class="ib-ho ng">'+x.ho+'호기 '+x.it.map(function(i){return pmEsc(i.typ)}).join('·')+'</span>'}).join(''));
+  var pst=IB.pm===false?[]:pmStored();
+  if(pm.length&&pst.length)h+=grp('📦 미장착 금형 점검 시기 초과 '+pst.length+'벌','장착 전에 점검하세요','<span style="font-size:clamp(14px,1.5vw,26px);font-weight:700;color:#fde3c0;line-height:1.5">'+pst.map(function(x){return pmEsc(x.mold)}).join(' · ')+'</span>');
   document.getElementById('ibHos').innerHTML=h||'<span class="ib-ho">미실시 설비 없음</span>';
   document.getElementById('ibFoot').textContent='화면을 누르면 닫힙니다 · '+(list.length?(IB.missMin||10)+'분':'1시간')+'마다 다시 안내';
   ov.classList.add('show'); clearTimeout(_ibTimer); _ibTimer=setTimeout(function(){ov.classList.remove('show')},60000);
@@ -2322,7 +2332,7 @@ function ibMissShow(list,test,pmSay){
     var say=[], more=function(a){return a.length>6?' 외 '+(a.length-6)+'대':''};
     if(chk.length)say.push('일상점검 미실시 설비 안내입니다. '+chk.slice(0,6).map(function(ho){return ho+'호기'}).join(', ')+more(chk)+'. 일상점검을 실시해 주세요.');
     if(ins.length)say.push('검사 미실시 설비 안내입니다. '+ins.slice(0,6).map(function(x){return x.ho+'호기 '+x.ph.join(', ')+'검사'}).join('. ')+more(ins)+'. 검사를 실시해 주세요.');
-    if(pmSay)say.push('금형 점검 시기 초과 설비 안내입니다. '+pm.slice(0,6).map(function(x){return x.ho+'호기'}).join(', ')+more(pm)+'. 금형 점검을 요청해 주세요.');
+    if(pmSay)say.push('금형 점검 시기 초과 설비 안내입니다. '+pm.slice(0,6).map(function(x){return x.ho+'호기'}).join(', ')+more(pm)+'. 금형 점검을 요청해 주세요.'+(pst.length?' 미장착 금형 '+pst.length+'벌도 장착 전에 점검해 주세요.':''));
     setTimeout(function(){ibSpeakList(say)},2200);
   }
 }
