@@ -2,45 +2,12 @@
 //  auto_check.js — 자동화장치 점검 (일일·주간·월간)  · P_machine_check.html 의 🤖 자동화 탭
 //   기록: p_auto_check (sql/p_auto_check.sql) — 날짜·호기·주기별 1건, 같은 날 다시 저장하면 수정
 //   정상 기준사진: 설정 탭에서 장치별 등록 (common_code 'p_ref_photo_auto')
+//   점검항목·날짜 계산은 auto_items.js (먼저 로드)
 //   P_machine_check.html 본문 스크립트의 공통 함수(getSbUrl, _refPhotos, sendTgByCondition 등)를 사용
 // ============================================================
-const AUTO_HO = '49', AUTO_NAME = '49호기 트랜스퍼';
-const AUTO_CYCLES = { d: '일일', w: '주간', m: '월간' };
-const AUTO_MARK = { O: '○', T: '△', X: '✕' }, AUTO_WORD = { O: '정상', T: '점검요', X: '고장' };
-// key: 저장용 이름(바꾸면 지난 기록과 연결이 끊어짐) / last:true = 월말 별도 실시 항목
-const AUTO_UNITS = [
-  { key: 'uncoiler', cycle: 'd', name: '언코일러', items: [['d1', '전원 ON (유지)']] },
-  { key: 'leveller', cycle: 'd', name: '레벨러', items: [['d2', 'Air 청소 (투입/배출부)']] },
-  { key: 'feeder', cycle: 'd', name: '피더기', items: [['d3', 'Air 청소 (투입/배출부)']] },
-  { key: 'plate', cycle: 'd', name: '제품 이송판', items: [['d4', '전/후진 작동 상태'], ['d5', '볼트 상태']] },
-  { key: 'feedbar', cycle: 'd', name: '피드바 연결 B/K', items: [['d6', '볼트의 상태']] },
-  { key: 'fixbk', cycle: 'd', name: '이송 고정 B/K', items: [['d7', '요소별 볼트 상태'], ['d8', 'LM가이드 (조립&구리스)']] },
-  { key: 'subplate', cycle: 'w', name: '소재 이송 보조판', items: [['w1', '좌, 우 작동 상태'], ['w2', '볼트 상태']] },
-  { key: 'oilroller', cycle: 'w', name: '급유 롤러', items: [['w3', '롤러 마모 (양모)'], ['w4', 'LM가이드 (조립&구리스)'], ['w5', '기름받이 박스 (볼트상태)']] },
-  { key: 'finger', cycle: 'w', name: '핑거', items: [['w6', '볼트 상태'], ['w7', '소재 핑거 마모 상태'], ['w8', '작동스프링 상태']] },
-  { key: 'axis3', cycle: 'm', name: '3축 이송봉', items: [['m9', '휨 상태'], ['m10', '구리스 도포']] },
-  { key: 'linear', cycle: 'm', name: '리니어 부쉬 & 봉', items: [['m11', '부쉬 체결 상태'], ['m12', '봉의 휨 상태'], ['m13', '구리스 도포']] },
-  { key: 'clean', cycle: 'm', name: '기계청소', last: true, items: [['m14', '월말 금요일 오후 3시~5시']] }
-];
 const AUTO_REF_ITEMS = AUTO_UNITS.map(u => ({ key: 'auto49_' + u.key, label: '🤖 ' + u.name + ' (' + AUTO_CYCLES[u.cycle] + ')' }));
 
 let _auCycle = 'd', _auDate = '', _auDateEdited = false, _auRows = [], _auVals = {}, _auMemo = '', _auDirty = false, _auErr = '', _auBusy = false, _auSeq = 0;
-
-// ---------- 날짜 ----------
-const _auP = n => String(n).padStart(2, '0');
-function auToday() { return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); }
-function auNowTime() { return new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16); }
-function auAdd(date, n) { return new Date(Date.parse(date + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
-function auMonthEnd(date) { return new Date(Date.UTC(+date.slice(0, 4), +date.slice(5, 7), 0)).toISOString().slice(0, 10); }
-// 주기별 기간: 일=그날, 주=월~일, 월=1일~말일
-function auRange(cycle, date) {
-  if (cycle === 'd') return [date, date];
-  if (cycle === 'm') return [date.slice(0, 8) + '01', auMonthEnd(date)];
-  const mon = auAdd(date, -((new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7));
-  return [mon, auAdd(mon, 6)];
-}
-function auLastFriday(date) { let d = auMonthEnd(date); while (new Date(d + 'T00:00:00Z').getUTCDay() !== 5) d = auAdd(d, -1); return d; }
-const auMD = d => +d.slice(5, 7) + '/' + +d.slice(8, 10);
 
 // ---------- 서버 ----------
 function auHeaders(extra) { return Object.assign({ apikey: getSbKey(), Authorization: 'Bearer ' + getSbKey() }, extra || {}); }
@@ -72,7 +39,6 @@ function auLeft(cycle) {
 }
 
 // ---------- 화면 ----------
-const auEsc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function auFillForm() { // 같은 날짜에 저장한 기록이 있으면 불러와서 수정할 수 있게
   const row = _auRows.find(r => r.cycle === _auCycle && r.check_date === _auDate);
@@ -161,7 +127,7 @@ async function auSave() {
   auUnits(cyc).filter(u => !u.last).forEach(u => u.items.forEach(([id, l]) => { if (!_auVals[id] && !done[id]) miss.push(u.name + ' - ' + l); }));
   if (miss.length) { alert('아직 선택하지 않은 항목이 있습니다.\n\n' + miss.join('\n')); return; }
   const vals = Object.assign({}, _auVals), memo = _auMemo.trim();
-  const bad = []; auUnits(cyc).forEach(u => u.items.forEach(([id, l]) => { if (vals[id] && vals[id] !== 'O') bad.push(AUTO_MARK[vals[id]] + ' ' + u.name + ' - ' + l + ' (' + AUTO_WORD[vals[id]] + ')'); }));
+  const bad = auBadList(vals);
   if (bad.length && !memo) { alert('점검요(△)·고장(✕) 항목이 있습니다.\n비고에 내용을 적어 주세요.'); document.getElementById('auMemo').focus(); return; }
   const row = { check_date: date, check_time: auNowTime(), ho: AUTO_HO, cycle: cyc, inspector: who, items: vals, ng_count: bad.length, result: bad.length ? 'NG' : 'OK', memo: memo || null };
   const btn = document.getElementById('auSave'); _auBusy = true; btn.disabled = true; btn.textContent = '저장 중…';

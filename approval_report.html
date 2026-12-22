@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>📋 보고서 결재 v3.15</title>
+<title>📋 보고서 결재 v3.16</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap">
 <style>
   :root {
@@ -115,6 +115,8 @@
   table.mtx td.mc{background:#f1f5f9;text-align:left;font-weight:700;color:#1e293b;position:sticky;left:0;min-width:120px;border-right:2px solid #1e293b}
   table.mtx td.ok{background:#dcfce7;color:#15803d;font-weight:700}
   table.mtx td.ng{background:#fee2e2;color:#b91c1c;font-weight:900}
+  table.mtx td.tri{background:#fef3c7;color:#b45309;font-weight:900}
+  table.mtx td.grp{background:#cbd5e1;text-align:left;font-weight:800}
   table.mtx td.na{color:#94a3b8}
   table.mtx td.sum{background:#e2e8f0;font-weight:800}
 
@@ -186,7 +188,7 @@
 <body>
 
 <div class="hdr">
-  <h1>📋 보고서 결재 v3.15</h1>
+  <h1>📋 보고서 결재 v3.16</h1>
   <p>점검표 통합 월별 결재 시스템 · 4단계 (작성·검토·확인·승인)</p>
   <div class="v">v3.13 · 페이지 로드 시 점검표·결재선 자동 로드</div>
   <div id="hdrUserBadge" class="user-badge" style="display:none">👤 -</div>
@@ -498,6 +500,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 
+<script src="auto_items.js?v=1"></script>
 <script>
 // =========================================================
 // 설정 / 상수
@@ -1023,7 +1026,7 @@ const STATUS_BADGE_CLS = {
 };
 const TPL_ICONS = {
   P_MACHINE:'🏭', QC_MACHINE:'🔬', WASH:'🧼', SHIPPING:'📦',
-  LOAD_MON:'📊', LINE:'🔄', SAFETY:'⚠', PM:'🗓', MOLD:'🔩'
+  LOAD_MON:'📊', LINE:'🔄', SAFETY:'⚠', PM:'🗓', MOLD:'🔩', AUTO49:'🤖'
 };
 
 // =========================================================
@@ -1116,6 +1119,7 @@ function swTab(i){
 let currentReport = null;
 let currentChecks = [];
 let currentRunMiss = null;   // [v3.15] 생산(MES 500타↑)했는데 일상점검 없는 설비·일 (생산설비 점검표만)
+let currentAuto = null;             // [v3.16] 자동화장치 점검표의 일·주·월 실시 현황
 let currentTemplate = null;     // 현재 보고서의 점검표 정보
 let currentStepForSign = 0;
 let templateCache = [];         // 점검표 마스터 캐시
@@ -1706,6 +1710,7 @@ async function openReport(id){
     // 점검 원본 데이터 로딩 - 1차: RPC, 2차: 폴백 직접 SELECT
     currentChecks = await loadCheckData(currentReport, currentTemplate);
     currentRunMiss = await loadRunMiss(currentReport, currentTemplate);
+    currentAuto = isAutoTpl() ? await loadAutoStatus(currentReport) : null;
     console.log(`[openReport] 점검데이터 ${currentChecks.length}건 로드`, currentChecks.slice(0,3));
 
     renderPaperReport();
@@ -1870,6 +1875,9 @@ function renderPaperReport(){
     });
   }
 
+  // [v3.16] 자동화장치 점검표: 종이 양식처럼 점검항목 × 일자로 표시
+  if(isAutoTpl()){ mtxHead = mtxHead.replace('호기/설비','점검항목').replace('>OK<','>○<').replace('>NG<','>△✕<'); mtxBody = autoMatrixBody(daysInMonth); }
+
   // NG 상세 (점검표별 check_items 사용)
   const checkItems = (tpl.check_items||[]);
   const ngList = currentChecks.filter(c=>c.result==='NG');
@@ -1885,13 +1893,14 @@ function renderPaperReport(){
         const ng = checkItems.filter(it=> c.raw_row[it.key]==='NG').map(it=>it.name);
         if(ng.length) ngItems = ng.join(', ');
       }
+      if(isAutoTpl()) ngItems = auBadList((c.raw_row||{}).items).map(auEsc).join('<br>') || '-';
       const ds = String(c.check_date||'').substring(0,10);
       body += `<tr>
         <td style="text-align:center;white-space:nowrap">${ds}</td>
-        <td style="text-align:center">${c.machine||'-'}</td>
+        <td style="text-align:center">${isAutoTpl() ? AUTO_HO+'호기 '+(AUTO_CYCLES[(c.raw_row||{}).cycle]||'') : (c.machine||'-')}</td>
         <td style="text-align:center">${c.inspector||'-'}</td>
         <td class="ng-it">${ngItems}</td>
-        <td style="font-size:10px">${(c.memo||'').substring(0,60)}</td>
+        <td style="font-size:10px">${isAutoTpl() ? auEsc(c.memo) : (c.memo||'').substring(0,60)}</td>
       </tr>`;
     });
     ngHtml = `<table class="ng-tbl">
@@ -1966,10 +1975,10 @@ function renderPaperReport(){
         <div class="v">${(r.total_machines>0&&r.total_workdays>0)?(r.total_performed/(r.total_machines*r.total_workdays)).toFixed(2):'-'}</div>
       </div>
 
-      <div class="paper-section-title">2. 호기별·일자별 점검 매트릭스</div>
+      <div class="paper-section-title">2. ${isAutoTpl()?'점검항목별':'호기별'}·일자별 점검 매트릭스</div>
       <div style="font-size:10px;color:#475569;margin-bottom:4px">
-        <span style="background:#dcfce7;color:#15803d;padding:1px 5px;border-radius:2px">●</span> 정상
-        &nbsp;&nbsp;<span style="background:#fee2e2;color:#b91c1c;padding:1px 5px;border-radius:2px">✕</span> NG
+        <span style="background:#dcfce7;color:#15803d;padding:1px 5px;border-radius:2px">${isAutoTpl()?'○':'●'}</span> 정상
+        &nbsp;&nbsp;${isAutoTpl()?'<span style="background:#fef3c7;color:#b45309;padding:1px 5px;border-radius:2px">△</span> 점검요 &nbsp;&nbsp;':''}<span style="background:#fee2e2;color:#b91c1c;padding:1px 5px;border-radius:2px">✕</span> ${isAutoTpl()?'고장':'NG'}
         &nbsp;&nbsp;<span style="color:#94a3b8">-</span> 미점검
       </div>
       <div class="mtx-wrap">
@@ -1982,7 +1991,7 @@ function renderPaperReport(){
       <div class="paper-section-title">3. NG 발생 상세 (${ngList.length}건)</div>
       ${ngHtml}
 
-      ${runMissHtml()}
+      ${runMissHtml()}${autoStatusHtml()}
 
       <div class="paper-section-title">4. 월간 종합 의견</div>
       ${commentHtml}
@@ -2093,6 +2102,53 @@ async function saveDraft(){
 // 사인 모달
 // =========================================================
 let sigCtx, sigDrawing=false, sigEmpty=true;
+
+// =========================================================
+// [v3.16] 49호기 자동화장치 점검표 (p_auto_check · 항목 정의는 auto_items.js)
+// =========================================================
+function isAutoTpl(){ return !!currentTemplate && currentTemplate.source_table === 'p_auto_check'; }
+
+function autoMatrixBody(days){
+  const map = {};
+  currentChecks.forEach(c=>{ const d = +String(c.check_date||'').substring(8,10); Object.entries((c.raw_row||{}).items||{}).forEach(([k,v])=>{ map[k+'|'+d] = v; }); });
+  return Object.keys(AUTO_CYCLES).map(cy => `<tr><td class="grp" colspan="${days+3}">${AUTO_CYCLES[cy]} 점검</td></tr>` +
+    AUTO_UNITS.filter(u=>u.cycle===cy).map(u=>u.items.map(([id,l])=>{
+      let ok=0, ng=0, row='';
+      for(let d=1; d<=days; d++){ const v = map[id+'|'+d]; if(v==='O') ok++; else if(v) ng++; row += v ? `<td class="${v==='O'?'ok':v==='T'?'tri':'ng'}">${AUTO_MARK[v]}</td>` : '<td class="na">-</td>'; }
+      return `<tr><td class="mc">${auEsc(u.name)} <span style="font-weight:400">${auEsc(l)}</span></td>${row}<td class="sum">${ok}</td><td class="sum" style="color:#b91c1c">${ng}</td></tr>`;
+    }).join('')).join('')).join('');
+}
+
+// 주간은 목요일이 속한 달의 주로 센다 (월을 걸친 주가 두 달에 중복되지 않게)
+async function loadAutoStatus(report){
+  const first = `${report.target_year}-${String(report.target_month).padStart(2,'0')}-01`, last = auMonthEnd(first), weeks = [];
+  for(let m = auRange('w', first)[0]; m <= last; m = auAdd(m, 7)){ const th = auAdd(m, 3); if(th >= first && th <= last) weeks.push([m, auAdd(m, 6)]); }
+  const from = weeks[0][0] < first ? weeks[0][0] : first, end = weeks[weeks.length-1][1], to = end > last ? end : last;
+  try{
+    const rows = await sbSelect('p_auto_check', `select=check_date,cycle,items&ho=eq.${AUTO_HO}&check_date=gte.${from}&check_date=lte.${to}&limit=1000`) || [];
+    let run = null;   // 실제 생산한 날 (종합현황과 같은 기준)
+    try{ run = (await sbRpc('prod_lot_class', {p_from: first, p_to: last})).filter(x=>x.cls==='생산' && String(x.ho)===AUTO_HO).map(x=>x.d); run = [...new Set(run)].sort(); }catch(e){ console.warn('[loadAutoStatus] 생산일 조회 실패:', e.message); }
+    return {first, last, weeks, rows, run};
+  }catch(e){ return {err: e.message}; }
+}
+function autoStatusHtml(){
+  if(!isAutoTpl() || !currentAuto) return '';
+  const A = currentAuto, title = '<div class="paper-section-title">3-1. 주기별 실시 현황</div>';
+  if(A.err) return title + `<div style="color:#b91c1c;padding:8px">조회 실패: ${auEsc(A.err)}</div>`;
+  const today = auToday(), ids = (cy, clean) => AUTO_UNITS.filter(u=>u.cycle===cy && !!u.last===!!clean).flatMap(u=>u.items.map(i=>i[0]));
+  const cnt = (cy, a, b, list) => { const s = new Set(); A.rows.filter(r=>r.cycle===cy && r.check_date>=a && r.check_date<=b).forEach(r=>Object.keys(r.items||{}).forEach(k=>s.add(k))); return list.filter(k=>s.has(k)).length; };
+  const badge = (n, all, a, b) => n===all ? '<b style="color:#15803d">완료</b>' : b < AUTO_START && !n ? '화면 점검 시작 전' : a > today ? '예정' : b >= today ? `진행 중 (${n}/${all})` : `<b style="color:#b91c1c">${n?'일부 실시':'미실시'} (${n}/${all})</b>`;
+  const dDays = new Set(A.rows.filter(r=>r.cycle==='d' && r.check_date>=A.first && r.check_date<=A.last).map(r=>r.check_date));
+  const miss = A.run && A.run.filter(d=>d>=AUTO_START && d<today && !dDays.has(d));
+  const w = ids('w'), m = ids('m'), cl = ids('m', true), fri = auLastFriday(A.first);
+  const row = (k, v) => `<tr><td style="text-align:center;font-weight:700;width:90px">${k}</td><td>${v}</td></tr>`;
+  return title + '<table class="ng-tbl"><tbody>' +
+    row('일일', `실시 ${dDays.size}일 · ` + (miss===null ? '생산일 조회 실패로 누락 확인 불가' : miss.length ? `<b style="color:#b91c1c">생산일 누락 ${miss.length}일: ${miss.map(auMD).join(', ')}</b>` : '생산일 누락 없음')) +
+    row('주간', A.weeks.map(([a,b])=>`${auMD(a)}~${auMD(b)} ${badge(cnt('w',a,b,w), w.length, a, b)}`).join(' &nbsp;|&nbsp; ')) +
+    row('월간', badge(cnt('m',A.first,A.last,m), m.length, A.first, A.last)) +
+    row('기계청소', `${auMD(fri)}(금) 예정일 · ` + badge(cnt('m',A.first,A.last,cl), cl.length, fri, A.last)) +
+    `</tbody></table><div style="font-size:10px;color:#64748b;margin-top:3px">※ 생산일 = 실제 생산이 확정된 날(종합현황과 같은 기준). ${auMD(AUTO_START)} 이전은 종이 점검표로 관리하여 누락에서 제외.</div>`;
+}
 
 function runMissHtml(){
   const L = currentRunMiss;

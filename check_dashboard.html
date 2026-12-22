@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>일상점검 종합현황 v3.3</title>
+<title>일상점검 종합현황 v3.4</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 body{font-family:'Noto Sans KR','맑은 고딕',sans-serif;background:#f5f5f5;color:#222;font-size:13px;padding-bottom:30px}
@@ -59,6 +59,11 @@ tbody tr.cat-mold td.cat{background:#e0f2f1;color:#00838f;border-left:3px solid 
 tbody tr.cat-mold td.eq{background:#f0fafa;color:#00838f;font-size:10px;padding-left:24px;font-weight:600}
 tbody tr.cat-mold td.total{background:#e0f2f1;color:#00838f;font-weight:700}
 
+tbody tr.cat-auto td{background:#fffaf0;font-size:10px;padding:3px 4px}
+tbody tr.cat-auto td.cat{background:#ffefd5;color:#b45309;border-left:3px solid #b45309;font-size:9px;padding:3px 4px}
+tbody tr.cat-auto td.eq{background:#fffaf0;color:#b45309;font-size:10px;padding-left:24px;font-weight:600}
+tbody tr.cat-auto td.total{background:#ffefd5;color:#b45309;font-weight:700}
+.au-b{display:inline-block;margin:1px;padding:1px 4px;border-radius:4px;font-weight:800;background:#2e7d32;color:#fff}.au-b.ng{background:#c62828}
 .cell-ok{color:#2e7d32;font-weight:800}
 .cell-ng{color:#c62828;font-weight:800}
 .cell-mix{color:#ef6c00;font-weight:800}
@@ -105,7 +110,7 @@ tbody td.eq{padding-left:6px}
 <body>
 
 <div class="hdr">
-  <h1>📋 일상점검 종합현황 v3.3</h1>
+  <h1>📋 일상점검 종합현황 v3.4</h1>
   <p>생산설비 · 검사기 · 세척기 · 출하공정 · 로드모니터(300톤+) 통합 점검이력 v2.9</p>
 </div>
 
@@ -151,6 +156,7 @@ tbody td.eq{padding-left:6px}
 <div class="toast" id="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="auto_items.js?v=1"></script>
 <script>
 /* ========== Supabase 설정 ========== */
 const SB_URL='https://omngtyewdaqpphnzeate.supabase.co';
@@ -178,7 +184,10 @@ const LOAD_CFG={table:'load_monitor_check', label:'로드', color:'#7b1fa2', ico
 /* 금형일상점검은 생산설비(프레스) 부속 행 → p_mold_check (machine 컬럼) */
 const MOLD_CFG={table:'p_mold_check', label:'금형', color:'#00838f', icon:'🔩'};
 
-let CACHE={prodRun:{}, records:{prod:[],qc:[],wash:[],ship:[],measure:[]}, loadRecords:[], moldRecords:[], equipments:{prod:[],qc:[],wash:[],ship:[],measure:[]}, days:[], byKey:{}, loadByKey:{}, moldByKey:{}};
+/* v3.4 자동화장치 점검(일·주·월) — 49호기 부속 행 → p_auto_check */
+const AUTO_CFG={table:'p_auto_check', label:'자동화', color:'#b45309', icon:'🤖'};
+
+let CACHE={autoRecords:[], autoErr:'', prodRun:{}, records:{prod:[],qc:[],wash:[],ship:[],measure:[]}, loadRecords:[], moldRecords:[], equipments:{prod:[],qc:[],wash:[],ship:[],measure:[]}, days:[], byKey:{}, loadByKey:{}, moldByKey:{}};
 
 /* ========== 공통 함수 ========== */
 function $(id){return document.getElementById(id)}
@@ -350,6 +359,7 @@ async function loadData(){
   CACHE.records={prod:[],qc:[],wash:[],ship:[],measure:[]};
   CACHE.loadRecords=[];
   CACHE.moldRecords=[];
+  CACHE.autoRecords=[];CACHE.autoErr='';
   CACHE.byKey={};
   CACHE.loadByKey={};
   CACHE.moldByKey={};
@@ -375,6 +385,11 @@ async function loadData(){
         console.warn(`${LOAD_CFG.table} 조회실패:`,err.message);
         CACHE.loadRecords=[];
       }
+    })());
+    /* 자동화장치 점검 별도 조회 */
+    tasks.push((async()=>{
+      try{ CACHE.autoRecords=await sbGet(`${AUTO_CFG.table}?select=*&check_date=gte.${s}&check_date=lte.${e}&order=check_date.desc&limit=5000`)||[]; }
+      catch(err){ console.warn(`${AUTO_CFG.table} 조회실패:`,err.message); CACHE.autoErr=err.message; }
     })());
     /* 금형일상점검 별도 조회 */
     tasks.push((async()=>{
@@ -512,6 +527,29 @@ function paintProdSum(){
     `<small style="flex-basis:100%">빨간 칸 = 생산했는데 일상점검 기록 없음 (누르면 점검 화면) · '휴' = 아침 비가동 등록 (생산 시 점검 저장하면 가동 전환) · 칸 아래 가동 = MES 정상 타수 100↑ 또는 생산일보 양품 / 시타·수리 = 이상 타수만(작업지시·소재투입 전) / 비가동 = MES 생산실적 없음</small>`;
 }
 
+/* ========== v3.4 자동화장치 점검 부속 행 ========== */
+const autoRecs=(eq,d)=>CACHE.autoRecords.filter(r=>String(r.ho)===String(eq)&&r.check_date===d).sort((a,b)=>'dwm'.indexOf(a.cycle)-'dwm'.indexOf(b.cycle));
+function autoRowHtml(eq,days,today){
+  let total=0,cells='';
+  days.forEach(d=>{
+    const dow=new Date(d).getDay(),cls=(dow===0?'sunday':dow===6?'weekend':'')+(d===today?' today':'');
+    if(CACHE.autoErr){cells+=`<td class="${cls}" title="조회 실패">?</td>`;return}
+    const recs=autoRecs(eq,d);total+=recs.length;
+    /* 실제 생산한 날인데 일일 점검이 없으면 미점검 (종이로 관리하던 날짜는 제외) */
+    const miss=d>=AUTO_START&&runState(eq,d).on&&!recs.some(r=>r.cycle==='d');
+    const go=recs.length?` onclick="showAutoDetail('${eq}','${d}')" style="cursor:pointer"`:miss?` onclick="window.open('P_machine_check.html?tab=auto','_blank')" style="cursor:pointer" title="생산했는데 자동화장치 일일 점검 기록 없음 — 눌러서 점검"`:'';
+    cells+=`<td class="${cls}${miss?' miss':''}"${go}>${recs.map(r=>`<span class="au-b${r.result==='NG'?' ng':''}" title="${AUTO_CYCLES[r.cycle]} ${r.result==='NG'?'이상 '+r.ng_count+'건':'정상'}">${AUTO_CYCLES[r.cycle][0]}</span>`).join('')}${miss?'<span class="cell-miss">미점검</span>':recs.length?'':'<span class="cell-none">-</span>'}</td>`;
+  });
+  return `<tr class="cat-auto"><td class="cat">${AUTO_CFG.icon}<br>${AUTO_CFG.label}</td><td class="eq" title="일=일일 주=주간 월=월간 · 초록 정상 / 빨강 이상">└ 자동화장치 (일·주·월)</td>${cells}<td class="total">${total||'-'}</td></tr>`;
+}
+function showAutoDetail(eq,date){
+  $('modalTitle').textContent=`${AUTO_CFG.icon} 자동화장치 점검 · ${AUTO_NAME} · ${date}`;
+  $('modalBody').innerHTML=autoRecs(eq,date).map(r=>`<div style="border:1px solid #e0e0e0;border-radius:8px;padding:10px;margin-bottom:8px;background:#fafbfc"><div style="font-weight:800;color:${AUTO_CFG.color};margin-bottom:6px;font-size:13px">${AUTO_CYCLES[r.cycle]} 점검</div>`+
+    [['점검시간',r.check_time||'-'],['점검자',r.inspector||'-'],['결과',r.result==='NG'?'이상 '+r.ng_count+'건':'정상'],['비고',r.memo||'-']].map(([k,v])=>`<div class="detail-row"><span class="dt-label">${k}</span><span class="dt-val"${k==='결과'?` style="font-weight:800;color:${r.result==='NG'?'#c62828':'#2e7d32'}"`:''}>${auEsc(v)}</span></div>`).join('')+
+    '<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #ddd">'+AUTO_UNITS.map(u=>u.items.filter(i=>(r.items||{})[i[0]]).map(([id,l])=>{const v=r.items[id];return `<div style="font-size:11px;padding:2px 0;color:${v==='O'?'#2e7d32':v==='T'?'#b45309':'#c62828'}"><b>${AUTO_MARK[v]} ${AUTO_WORD[v]}</b> ${auEsc(u.name+' - '+l)}</div>`}).join('')).join('')+'</div></div>').join('');
+  $('modal').classList.add('show');
+}
+
 /* ========== 테이블 렌더 ========== */
 function renderTable(){
   paintProdSum();
@@ -580,6 +618,8 @@ function renderTable(){
       h+=rowHtml;
       h+=`<td class="total">${rowTotal||'-'}</td>`;
       h+='</tr>';
+
+      if(k==='prod'&&eq===AUTO_HO) h+=autoRowHtml(eq,days,today);
 
       /* 생산설비 → 금형일상점검 부속 행 추가 */
       if(k==='prod'){
@@ -796,6 +836,12 @@ function exportXlsx(){
       row.push(total||'');
       data.push(row);
 
+      /* 49호기 → 자동화장치 점검 부속 행 */
+      if(k==='prod'&&eq===AUTO_HO){
+        let n=0;
+        data.push(['자동화점검',`└ ${AUTO_NAME}`,...CACHE.days.map(d=>{const rs=autoRecs(eq,d);n+=rs.length;return CACHE.autoErr?'조회실패':rs.map(r=>AUTO_CYCLES[r.cycle][0]+(r.result==='NG'?'✗':'✓')).join(' ')}),n||'']);
+      }
+
       /* 생산설비 → 금형일상점검 부속 행 */
       if(k==='prod'){
         const moldRow=['금형점검',`└ ${showName}`];
@@ -859,6 +905,9 @@ function exportXlsx(){
     });
   });
   if(cats.includes('prod')){
+    CACHE.autoRecords.forEach(r=>{
+      detail.push(['자동화-'+AUTO_CYCLES[r.cycle],r.check_date||'',AUTO_NAME,r.inspector||'',r.result||'',r.ng_count,r.check_time||'',[...auBadList(r.items),r.memo].filter(v=>v).join(' / ')]);
+    });
     CACHE.moldRecords.forEach(r=>{
       detail.push(['금형점검',r.check_date||'',r.machine||'',r.inspector||'',r.result||'',r.ng_count!=null?r.ng_count:'',r.check_time||'',[r.mold_no,r.memo].filter(v=>v).join(' / ')]);
     });
