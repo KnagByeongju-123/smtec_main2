@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=10"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>출하 변경이력 v1.0</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#1f2937;--mut:#6b7280;--line:#e5e7eb;--pri:#1d4ed8;--del:#b91c1c;--upd:#b45309}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px 'Malgun Gothic','Apple SD Gothic Neo',sans-serif}
+header{background:#0f172a;color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:18px}
+header p{margin:4px 0 0;font-size:12px;color:#cbd5e1}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.bar label{font-size:12px;color:var(--mut)}
+.bar input,.bar select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit}
+.bar button{padding:7px 14px;border:0;border-radius:6px;background:var(--pri);color:#fff;font:inherit;cursor:pointer}
+.bar button.sub{background:#475569}
+.kpi{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 0}
+.kpi div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-width:110px}
+.kpi b{display:block;font-size:20px}
+.kpi span{font-size:12px;color:var(--mut)}
+.wrap{padding:12px 16px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;background:var(--card);min-width:900px}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top;font-size:13px}
+th{background:#f1f5f9;position:sticky;top:0}
+.op{font-weight:700;white-space:nowrap}
+.op.DELETE{color:var(--del)}.op.UPDATE{color:var(--upd)}
+.chg{font-family:Consolas,monospace;font-size:12px;white-space:pre-wrap}
+.chg s{color:var(--del)}.chg ins{color:#047857;text-decoration:none}
+.mut{color:var(--mut);font-size:12px}
+#msg{padding:0 16px;color:var(--mut);font-size:12px}
+.help{margin:0 16px 12px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:12px;line-height:1.6}
+</style>
+</head>
+<body>
+<header>
+  <h1>📜 출하 변경이력</h1>
+  <p>출하SKF씰 · 출하SBC · 출하일반 화면에서 수정·삭제한 기록 (누가 · 언제 · 무엇을 · 변경 전 값) — IATF 16949 8.5.2 추적성 / 7.5.3 기록관리</p>
+</header>
+<div class="bar">
+  <label>기간</label><input type="date" id="from"> ~ <input type="date" id="to">
+  <label>구분</label>
+  <select id="tbl">
+    <option value="main">확정 실적 (출하이력·이동이력)</option>
+    <option value="">전체 (작업목록 포함)</option>
+    <option value="shipment_history">출하SKF씰 출하이력</option>
+    <option value="shipment_work">출하SKF씰 작업목록(임시)</option>
+    <option value="move_history_tj">출하SBC·일반 이동이력</option>
+  </select>
+  <select id="op"><option value="">수정+삭제</option><option value="DELETE">삭제만</option><option value="UPDATE">수정만</option></select>
+  <input id="who" placeholder="작업자" size="8">
+  <input id="q" placeholder="품번·LOT 검색" size="12">
+  <button onclick="load()">조회</button>
+  <button class="sub" onclick="csv()">CSV</button>
+</div>
+<div class="kpi" id="kpi"></div>
+<div id="msg"></div>
+<div class="wrap"><table><thead><tr><th style="width:130px">일시</th><th style="width:150px">화면</th><th style="width:60px">구분</th><th style="width:80px">작업자</th><th style="width:220px">대상</th><th>변경 내용 (변경 전 → 후) / 삭제된 내용</th></tr></thead><tbody id="tb"></tbody></table></div>
+<div class="help">
+  · 기록은 DB가 자동으로 남기며 화면에서 고치거나 지울 수 없습니다. (2026-12-21부터 기록)<br>
+  · <b>작업목록(임시)</b>은 출하SKF씰 화면의 등록 전 대기 목록이라 등록 후 자동 삭제되는 것이 정상입니다 — 기본 조회에서 제외됩니다.<br>
+  · 작업자가 <b>(미확인)</b>이면 로그인 정보 없이 저장된 경우, <b>(서버)</b>는 자동 처리(배치)입니다. 접속 PC·IP는 접속기록 조회 화면에서 확인합니다.
+</div>
+<script>
+const SB='https://omngtyewdaqpphnzeate.supabase.co';
+const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tbmd0eWV3ZGFxcHBobnplYXRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4ODk4ODksImV4cCI6MjA5MDQ2NTg4OX0.Zxur3t02JHtOcXforCMSwO3i2mMaf5sViE0tXXUC0-s';
+const $=id=>document.getElementById(id);
+const TBL={shipment_history:'출하이력',shipment_work:'작업목록(임시)',move_history_tj:'이동이력'};
+const PAGE={'request_outgoing.html':'출하SKF씰','shipment_raceway.html':'출하SBC','shipment_general.html':'출하일반'};
+const COL={reg_date:'등록일',move_date:'일자',move_time:'시각',part_no:'품번',base_part:'품번',lot_no:'LOT',lot:'LOT',qty:'수량',box_size:'박스입수',box_count:'박스수',memo:'메모',note:'비고',destination:'출하처',process:'공정',departure:'출발',worker:'작업자',format:'구분',status:'상태',sort_order:'순서',general_model:'기종',weight:'중량'};
+let ROWS=[];
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=v=>v==null||v===''?'(빈값)':(typeof v==='object'?JSON.stringify(v):String(v));
+function kst(t){const d=new Date(t);const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`}
+function ymd(d){const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`}
+(function init(){const t=new Date();$('to').value=ymd(t);const f=new Date(t);f.setDate(f.getDate()-30);$('from').value=ymd(f);load()})();
+function target(r){
+  const o=r.old_row||{};const c=r.changes||{};
+  const g=k=>o[k]!=null?o[k]:(c[k]?c[k][0]:null);
+  const part=g('part_no')||g('base_part')||'';const lot=g('lot_no')||g('lot')||'';const qty=g('qty');
+  const dt=g('reg_date')||g('move_date')||'';
+  return `<b>${esc(TBL[r.tbl]||r.tbl)}</b> #${esc(r.row_id)}<br>${esc(part)}${lot?' · LOT '+esc(lot):''}${qty!=null?' · '+esc(qty)+'ea':''}${dt?'<br><span class="mut">'+esc(dt)+'</span>':''}`;
+}
+function detail(r){
+  if(r.op==='UPDATE'){return Object.entries(r.changes||{}).map(([k,[a,b]])=>`${esc(COL[k]||k)}: <s>${esc(fmt(a))}</s> → <ins>${esc(fmt(b))}</ins>`).join('\n')}
+  const o=r.old_row||{};
+  return Object.keys(o).filter(k=>!['id','created_at','updated_at','barcode_raw'].includes(k)&&o[k]!=null&&o[k]!=='').map(k=>`${esc(COL[k]||k)}: ${esc(fmt(o[k]))}`).join(' · ');
+}
+function plain(r){
+  if(r.op==='UPDATE')return Object.entries(r.changes||{}).map(([k,[a,b]])=>`${COL[k]||k}: ${fmt(a)} -> ${fmt(b)}`).join(' / ');
+  const o=r.old_row||{};return Object.keys(o).filter(k=>!['created_at','updated_at','barcode_raw'].includes(k)&&o[k]!=null&&o[k]!=='').map(k=>`${COL[k]||k}: ${fmt(o[k])}`).join(' / ');
+}
+async function load(){
+  $('msg').textContent='조회 중…';
+  const f=$('from').value,t=$('to').value;
+  const from=new Date(f+'T00:00:00+09:00').toISOString(),to=new Date(t+'T00:00:00+09:00');to.setDate(to.getDate()+1);
+  let q=`select=id,at,tbl,op,row_id,old_row,changes,user_name,page&at=gte.${from}&at=lt.${to.toISOString()}&order=at.desc&limit=3000`;
+  const tb=$('tbl').value;
+  if(tb==='main')q+='&tbl=in.(shipment_history,move_history_tj)';else if(tb)q+='&tbl=eq.'+tb;
+  if($('op').value)q+='&op=eq.'+$('op').value;
+  if($('who').value.trim())q+='&user_name=ilike.*'+encodeURIComponent($('who').value.trim())+'*';
+  try{
+    const r=await fetch(SB+'/rest/v1/ship_change_log?'+q,{headers:{apikey:KEY,Authorization:'Bearer '+KEY}});
+    if(!r.ok)throw new Error(r.status+' '+await r.text());
+    ROWS=await r.json();
+  }catch(e){$('msg').textContent='조회 실패: '+e.message;return}
+  const kw=$('q').value.trim().toLowerCase();
+  if(kw)ROWS=ROWS.filter(r=>JSON.stringify([r.old_row,r.changes]).toLowerCase().includes(kw));
+  const del=ROWS.filter(r=>r.op==='DELETE').length,upd=ROWS.length-del;
+  const unk=ROWS.filter(r=>r.user_name==='(미확인)'||r.user_name==='(미로그인)').length;
+  $('kpi').innerHTML=`<div><b>${ROWS.length}</b><span>전체</span></div><div><b style="color:var(--del)">${del}</b><span>삭제</span></div><div><b style="color:var(--upd)">${upd}</b><span>수정</span></div><div><b>${unk}</b><span>작업자 미확인</span></div>`;
+  $('tb').innerHTML=ROWS.length?ROWS.map(r=>`<tr><td>${kst(r.at)}</td><td>${esc(PAGE[r.page]||r.page||'-')}</td><td class="op ${r.op}">${r.op==='DELETE'?'삭제':'수정'}</td><td>${esc(r.user_name)}</td><td>${target(r)}</td><td class="chg">${detail(r)}</td></tr>`).join(''):'<tr><td colspan="6" style="text-align:center;color:#6b7280;padding:30px">기록 없음</td></tr>';
+  $('msg').textContent=`${ROWS.length}건${ROWS.length>=3000?' (최대 3000건 — 기간을 줄이세요)':''}`;
+}
+function csv(){
+  const head=['일시','화면','구분','작업자','테이블','ID','내용'];
+  const lines=[head].concat(ROWS.map(r=>[kst(r.at),PAGE[r.page]||r.page||'',r.op==='DELETE'?'삭제':'수정',r.user_name,TBL[r.tbl]||r.tbl,r.row_id,plain(r)]));
+  const s='\ufeff'+lines.map(a=>a.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s],{type:'text/csv'}));a.download=`출하변경이력_${$('from').value}_${$('to').value}.csv`;a.click();
+}
+</script>
+</body>
+</html>

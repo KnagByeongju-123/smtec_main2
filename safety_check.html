@@ -104,6 +104,13 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text
 #photoViewer{position:fixed;inset:0;background:rgba(0,0,0,.95);display:none;align-items:center;justify-content:center;z-index:10000;flex-direction:column}
 #photoViewer img{max-width:95vw;max-height:80vh;border-radius:8px}
 #photoViewer .pv-close{margin-top:16px;padding:10px 28px;background:var(--fire);color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}
+.ykg{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:10px 0}
+.yk{background:var(--surface2);border-radius:10px;padding:10px;text-align:center}.yk b{display:block;font-size:22px}.yk span{font-size:11px;color:var(--text3)}
+.yt{width:100%;border-collapse:collapse;font-size:12px;min-width:720px}.yt th{background:var(--surface2);padding:6px 4px;border:1px solid var(--border);font-weight:700}
+.yt td{border:1px solid rgba(255,255,255,.08);padding:6px 3px;text-align:center;line-height:1.25}.yt td.yz{text-align:left;padding-left:8px;font-weight:700;white-space:nowrap}
+.yt small{font-size:10px}.yok{background:rgba(34,197,94,.18)}.yg{background:rgba(251,191,36,.22)}.yo{background:rgba(239,68,68,.30)}.ye{color:var(--text3)}.yf{background:transparent}
+.lg{display:inline-block;width:12px;height:10px;border-radius:2px;margin:0 3px 0 8px;vertical-align:middle;border:1px solid rgba(255,255,255,.2)}.lg.ye{background:transparent}
+.yc{margin-top:10px;padding:10px;border-radius:8px;background:rgba(249,115,22,.12);border:1px solid rgba(249,115,22,.35);font-size:12px;color:var(--text2)}
 </style>
 </head>
 <body>
@@ -114,8 +121,9 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text
 </div>
 
 <div class="tabs">
-  <div class="tab on" onclick="swTab(0)">⚠️ 점검</div>
-  <div class="tab" onclick="swTab(1)">⚙ 설정</div>
+  <div class="tab on" data-n="0" onclick="swTab(0)">⚠️ 점검</div>
+  <div class="tab" data-n="2" onclick="swTab(2)">📅 연간 현황</div>
+  <div class="tab" data-n="1" onclick="swTab(1)">⚙ 설정</div>
 </div>
 
 <!-- ===== 점검 탭 ===== -->
@@ -430,6 +438,26 @@ CREATE POLICY "anon_all" ON common_code FOR ALL TO anon USING (true) WITH CHECK 
   </div>
 </div>
 
+<!-- ===== 연간 현황 탭 ===== -->
+<div class="pnl" id="pnl2">
+<div class="form-wrap" style="max-width:1100px">
+  <div class="card">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <div style="font-size:15px;font-weight:800">📅 연간 안전점검 현황</div>
+      <select id="yrSel" onchange="_yrSel=+this.value;yearRender()" style="padding:6px 10px;border-radius:8px;background:var(--surface2);color:var(--text);border:1px solid var(--border);font-family:inherit;font-weight:700"></select>
+      <button type="button" onclick="yearLoad()" style="margin-left:auto;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);font-family:inherit;cursor:pointer">↻ 새로고침</button>
+    </div>
+    <div id="yrStatus" style="font-size:11px;color:var(--text3)"></div>
+    <div id="yrKpi" class="ykg"></div>
+    <div style="overflow-x:auto"><div id="yrTable"></div></div>
+    <div style="font-size:11px;color:var(--text3);margin-top:8px;line-height:1.6">
+      칸 숫자 = 점검 건수 · <span style="color:#ef4444">⚠ 이상발생</span> · 미 = 미조치(조치중 포함)<br>
+      <span class="lg yok"></span>정상 <span class="lg yg"></span>이상(조치완료) <span class="lg yo"></span>미조치 <span class="lg ye"></span>기록 없음 · 칸을 누르면 그 달 이력을 조회합니다(설정 탭에서 조치 입력)
+    </div>
+  </div>
+</div>
+</div>
+
 <!-- 파일 입력 -->
 <input type="file" id="ngCamInput" accept="image/*" capture="environment" style="display:none">
 <input type="file" id="ngFileInput" accept="image/*" style="display:none">
@@ -479,9 +507,77 @@ async function sbDelete(table,filter){
 
 // ===== 탭 =====
 function swTab(n){
-  document.querySelectorAll('.tab').forEach((t,i)=>t.classList.toggle('on',i===n));
-  document.querySelectorAll('.pnl').forEach((p,i)=>p.classList.toggle('on',i===n));
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',+t.dataset.n===n));
+  document.querySelectorAll('.pnl').forEach(p=>p.classList.toggle('on',p.id==='pnl'+n));
   if(n===1)loadSettingsUI();
+  if(n===2)yearLoad();
+}
+
+/* ===== 연간 현황 (연도별) — 월 × 장소 점검 건수 · 이상발생 · 미조치 =====
+   · 연도 선택: 기록이 있는 연도 + 올해 (기본 올해)
+   · 칸 클릭 → 설정 탭 이력 조회로 그 달·장소를 바로 조회 (조치 입력)
+   · 올해를 볼 때 지난해 이상발생 중 조치완료가 아닌 건은 '이월 미조치'로 함께 표시 */
+let _yrRows=[], _yrSel=null;
+async function yearLoad(){
+  const st=document.getElementById('yrStatus'); st.textContent='불러오는 중...';
+  try{
+    const r=await fetch(getSbUrl()+'/rest/v1/safety_check?select=id,check_date,zone,inspector,result,ng_count,action_status,details&order=check_date.asc&limit=20000',{headers:{'apikey':getSbKey(),'Authorization':'Bearer '+getSbKey()}});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    _yrRows=await r.json(); st.textContent='';
+  }catch(e){ st.textContent='❌ 불러오기 실패: '+e.message; _yrRows=[]; }
+  yearRender();
+}
+function yearRender(){
+  const cy=new Date().getFullYear();
+  const ys=[...new Set(_yrRows.map(r=>+String(r.check_date||'').slice(0,4)).filter(Boolean).concat([cy],new Date().getMonth()===11?[cy+1]:[]))].sort((a,b)=>b-a); /* 12월부터 내년 일정(예정) 미리 표시 */
+  if(!_yrSel||!ys.includes(_yrSel)) _yrSel=cy;
+  const y=_yrSel, sel=document.getElementById('yrSel');
+  sel.innerHTML=ys.map(v=>'<option value="'+v+'"'+(v===y?' selected':'')+'>'+v+'년</option>').join('');
+  const rows=_yrRows.filter(r=>String(r.check_date||'').startsWith(y+'-'));
+  const isNG=r=>r.result==='이상발생', isOpen=r=>isNG(r)&&r.action_status!=='조치완료';
+  const carry=y===cy?_yrRows.filter(r=>+String(r.check_date||'').slice(0,4)<y&&isOpen(r)):[];
+  const zs=[...new Set(getZones().map(z=>z.name).concat(rows.map(r=>r.zone||'(미지정)')))].filter(z=>rows.some(r=>(r.zone||'(미지정)')===z)||getZones().some(x=>x.name===z));
+  const now=new Date(), curM=y===cy?now.getMonth()+1:(y<cy?12:0);
+  const ng=rows.filter(isNG).length, open=rows.filter(isOpen).length, done=ng-open;
+  document.getElementById('yrKpi').innerHTML=
+    '<div class="yk"><b>'+rows.length+'</b><span>'+y+'년 점검 건수</span></div>'+
+    '<div class="yk"><b style="color:#ef4444">'+ng+'</b><span>이상발생</span></div>'+
+    '<div class="yk"><b style="color:#22c55e">'+done+'</b><span>조치완료</span></div>'+
+    '<div class="yk"><b style="color:#fbbf24">'+open+'</b><span>미조치(조치중 포함)</span></div>'+
+    (carry.length?'<div class="yk"><b style="color:#f97316">'+carry.length+'</b><span>지난해 이월 미조치</span></div>':'')+
+    (rows.filter(r=>uncheckedOf(r).length).length?'<div class="yk"><b style="color:#94a3b8">'+rows.filter(r=>uncheckedOf(r).length).length+'</b><span>미점검 항목 포함 기록</span></div>':'');
+  let h='<table class="yt"><tr><th>장소</th>'+Array.from({length:12},(_,i)=>'<th>'+(i+1)+'월</th>').join('')+'<th>합계</th></tr>';
+  zs.forEach(z=>{
+    const zr=rows.filter(r=>(r.zone||'(미지정)')===z);
+    h+='<tr><td class="yz">'+esc(z)+'</td>';
+    for(let m=1;m<=12;m++){
+      const mk=y+'-'+String(m).padStart(2,'0'), c=zr.filter(r=>String(r.check_date).startsWith(mk));
+      const n=c.length, g=c.filter(isNG).length, o=c.filter(isOpen).length, u=c.filter(r=>uncheckedOf(r).length).length;
+      const cls=!n?(m<=curM?'ye':'yf'):(o?'yo':(g?'yg':'yok'));
+      const tip=n?(n+'건'+(g?' · 이상 '+g+(o?' · 미조치 '+o:' · 조치완료'):'')+(u?' · 미점검 항목 포함 '+u+'건':'')):(m<=curM?'점검 기록 없음':'예정');
+      h+='<td class="'+cls+'" title="'+tip+'"'+(n?' onclick="yearOpen(\''+mk+'\',\''+String(z).replace(/'/g,"\\'")+'\')" style="cursor:pointer"':'')+'>'+(n?n+(g?'<br><small>⚠'+g+(o?'·미'+o:'')+'</small>':'')+(u?'<br><small style="color:#94a3b8">미점검'+(u>1?u:'')+'</small>':''):(m<=curM?'-':''))+'</td>';
+    }
+    h+='<td style="font-weight:700">'+zr.length+'</td></tr>';
+  });
+  h+='</table>';
+  if(carry.length){
+    h+='<div class="yc"><b>⚠ 지난해 이월 미조치 '+carry.length+'건</b> — '+carry.map(r=>esc(r.check_date+' '+(r.zone||'')+' ('+(r.action_status||'미조치')+')')).join(', ')+'</div>';
+  }
+  document.getElementById('yrTable').innerHTML=h;
+}
+/* 결과가 입력되지 않은 항목 = 미점검 (기록은 고치지 않고 표시만) */
+function uncheckedOf(r){let d={};try{d=typeof r.details==='string'?JSON.parse(r.details||'{}'):(r.details||{})}catch(e){}return Object.keys(d).filter(k=>!d[k]||!d[k].status)}
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function yearOpen(mk,zone){
+  const [y,m]=mk.split('-').map(Number), last=new Date(y,m,0).getDate();
+  swTab(1);
+  setTimeout(()=>{
+    document.getElementById('histStart').value=mk+'-01';
+    document.getElementById('histEnd').value=mk+'-'+String(last).padStart(2,'0');
+    const zs=document.getElementById('histZone'); if(zs){ if(![...zs.options].some(o=>o.value===zone)){const o=document.createElement('option');o.value=zone;o.textContent=zone;zs.appendChild(o);} zs.value=zone; }
+    histPreview();
+    const a=document.getElementById('histPreviewArea'); if(a) a.scrollIntoView({behavior:'smooth',block:'center'});
+  },300);
 }
 
 // ===== 날짜/시간 =====
@@ -1168,7 +1264,8 @@ async function histPreview(){
     h+='<td style="padding:5px 4px">'+r.check_date+'</td>';
     h+='<td style="padding:5px 4px">'+(r.zone||'')+'</td>';
     h+='<td style="padding:5px 4px">'+(r.inspector||'')+'</td>';
-    h+='<td style="padding:5px 4px;text-align:center;color:'+(isNG?'#ef4444':'#22c55e')+';font-weight:700">'+(r.result||'')+'</td>';
+    const un=uncheckedOf(r).length;
+    h+='<td style="padding:5px 4px;text-align:center;color:'+(isNG?'#ef4444':'#22c55e')+';font-weight:700">'+(r.result||'')+(un?'<br><span style="color:#94a3b8;font-size:9px;font-weight:600">미점검 '+un+'항목</span>':'')+'</td>';
     h+='<td style="padding:5px 4px;text-align:center;color:'+actColor+';font-weight:600;font-size:10px">'+actText+'</td>';
     h+='</tr>';
   });
@@ -1183,11 +1280,11 @@ async function histDownload(){
   const allItems=new Set();
   res.data.forEach(r=>{try{const d=JSON.parse(r.details||'{}');Object.keys(d).forEach(k=>allItems.add(k))}catch(e){}});
   const itemArr=[...allItems];
-  const headers=['점검일자','점검시간','점검자','장소','판정','NG건수',...itemArr.flatMap(k=>[k+'_결과',k+'_지적사항']),'비고','조치상태','조치내용','조치일자','조치자'];
+  const headers=['점검일자','점검시간','점검자','장소','판정','NG건수','미점검항목수',...itemArr.flatMap(k=>[k+'_결과',k+'_지적사항']),'비고','조치상태','조치내용','조치일자','조치자'];
   const rows=res.data.map(r=>{
     let d={};try{d=JSON.parse(r.details||'{}')}catch(e){}
-    const row=[r.check_date,(r.check_time||'').substring(0,5),r.inspector||'',r.zone||'',r.result||'',r.ng_count||0];
-    itemArr.forEach(k=>{row.push(d[k]?d[k].status:'');row.push(d[k]?d[k].note:'')});
+    const row=[r.check_date,(r.check_time||'').substring(0,5),r.inspector||'',r.zone||'',r.result||'',r.ng_count||0,uncheckedOf(r).length];
+    itemArr.forEach(k=>{row.push(d[k]?(d[k].status||'미점검'):'');row.push(d[k]?d[k].note:'')});
     row.push(r.memo||'',r.action_status||'',r.action_content||'',r.action_date||'',r.action_by||'');return row;
   });
   const wb=XLSX.utils.book_new();const ws=XLSX.utils.aoa_to_sheet([headers,...rows]);
@@ -1282,6 +1379,8 @@ function openActionPopup(idx){
       if(v.photos&&v.photos.length){v.photos.forEach(url=>{if(url.startsWith('http')){photoDiv.innerHTML+='<img src="'+url+'" style="width:60px;height:60px;border-radius:6px;object-fit:cover;border:1px solid var(--border);cursor:pointer" onclick="document.getElementById(\'pvImg\').src=\''+url+'\';document.getElementById(\'photoViewer\').style.display=\'flex\'">'}})}
     }
   });
+  const un=uncheckedOf(r);
+  if(un.length) ngList.innerHTML+='<div style="padding:6px 8px;background:rgba(148,163,184,.12);border:1px solid rgba(148,163,184,.3);border-radius:6px;margin-bottom:4px;font-size:11px;color:#94a3b8"><b>⚪ 미점검 '+un.length+'항목</b> (결과 미입력) — '+un.map(esc).join(', ')+'</div>';
   // 현재 조치 상태
   const curSt=document.getElementById('actionCurrentStatus');
   if(r.action_status==='조치완료'){curSt.innerHTML='<span style="color:#22c55e">✅ 조치완료</span> ('+( r.action_date||'')+' · '+(r.action_by||'')+')';

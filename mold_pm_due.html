@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=7"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>금형 예방점검 도래 v1.5</title>
+<!-- 금형 예방점검(연마·키카펀치·부품교체·수리·세척·정기보전) 타발수 도래 — 마감수량 기준
+     타발수: view mold_shot_daily.shot_qty (현장 마감수량 → 투입 기록 → 일보 → MES 순, 카운터 고장 호기 47·48은 생산일보)
+     점검 이력: mold_pm_check (checked_at = KST 현지시각, 삭제는 del=true) · 주기: mold_pm_cycle · 금형 세척관리(kv mold_clean_v1) 세척 이력도 세척 점검으로 읽는다
+     점검 당일 생산분은 근무시간 08:30~18:00 중 점검 시각 이후 비율만큼 다음 주기로 넘긴다 -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Noto Sans KR','맑은 고딕',sans-serif;background:#f1f5f9;color:#0f172a;font-size:13px;padding-bottom:30px}
+.hdr{background:linear-gradient(135deg,#4338ca,#312e81);color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hdr h1{font-size:18px;font-weight:800}
+.hdr .sub{font-size:12px;opacity:.9}
+.hdr .me{margin-left:auto;font-size:12px;display:flex;gap:6px;align-items:center}
+.hdr .me input{font-size:12px;padding:3px 6px;border-radius:6px;border:0;width:90px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px}
+.bar input,.bar select{font-size:13px;padding:4px 6px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
+.bar button{font-size:13px;padding:5px 12px;border-radius:6px;border:1px solid #4338ca;background:#4338ca;color:#fff;cursor:pointer}
+.bar button.w{background:#fff;color:#4338ca}
+.sum{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:0 16px}
+.sum div{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer}
+.sum div.on{outline:2px solid #4338ca}
+.sum b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.sum span{font-size:11.5px;color:#64748b}
+.wrap{padding:10px 16px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;font-size:12px;min-width:1150px}
+th,td{border:1px solid #e2e8f0;padding:5px 6px;text-align:left;vertical-align:middle}
+th{background:#e0e7ff;position:sticky;top:0;white-space:nowrap}
+td.c{text-align:center}td.r{text-align:right;font-variant-numeric:tabular-nums}
+.b{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:800;white-space:nowrap}
+.b-over{background:#fee2e2;color:#b91c1c}.b-plan{background:#ffedd5;color:#c2410c}.b-ok{background:#dcfce7;color:#15803d}
+.tag{font-size:10.5px;color:#6d28d9;display:block}
+.bar-g{position:relative;height:14px;background:#e2e8f0;border-radius:7px;min-width:110px;overflow:hidden}
+.bar-g i{position:absolute;left:0;top:0;bottom:0;border-radius:7px}
+.bar-g em{position:absolute;inset:0;font-size:10.5px;font-style:normal;font-weight:800;text-align:center;line-height:14px;color:#0f172a}
+.bar-g s{position:absolute;left:80%;top:0;bottom:0;border-left:1.5px dashed #c2410c}
+.btn{font-size:11.5px;padding:2px 8px;border-radius:5px;cursor:pointer;border:1px solid #4338ca;background:#4338ca;color:#fff;white-space:nowrap}
+.btn.w{background:#fff;color:#4338ca}
+.mnt{font-size:10.5px;color:#1d4ed8;font-weight:700}
+.empty{padding:30px;text-align:center;color:#64748b}
+.note{padding:0 16px;font-size:11.5px;color:#64748b;line-height:1.6}
+.dlg{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:8}
+.dlg>div{background:#fff;border-radius:12px;padding:16px 18px;width:min(440px,92vw);max-height:86vh;overflow:auto}
+.dlg h3{font-size:15px;margin-bottom:10px}
+.dlg label{display:block;font-size:12px;color:#475569;margin:8px 0 3px}
+.dlg input,.dlg select,.dlg textarea{width:100%;font-size:13px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px}
+.dlg .ft{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.dlg .ft button{font-size:13px;padding:6px 14px;border-radius:6px;border:1px solid #4338ca;background:#4338ca;color:#fff;cursor:pointer}
+.dlg .ft button.w{background:#fff;color:#4338ca}
+.hist td,.hist th{font-size:12px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f172a;color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;display:none;z-index:9}
+.ptitle{display:none}
+@media (max-width:800px){.sum{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media print{.bar,.hdr,.note,.noprint{display:none!important}.ptitle{display:block;padding:10px 16px;font-size:16px;font-weight:800}.wrap{overflow:visible}table{min-width:0}th{position:static}.sum{display:none}}
+.tabs{display:flex;gap:4px;padding:10px 16px 0}.tabs button{font-size:13px;font-weight:700;padding:7px 14px;border:1px solid #cbd5e1;border-bottom:0;border-radius:8px 8px 0 0;background:#e2e8f0;color:#475569;cursor:pointer}.tabs button.on{background:#fff;color:#4338ca}
+.b-none{background:#ede9fe;color:#6d28d9}.warn{color:#b91c1c;font-weight:800}.sec{padding:14px 16px 0;font-size:14px;font-weight:800}.dlg.wide>div{width:min(860px,95vw)}.cyc{display:grid;grid-template-columns:90px 1fr;gap:6px;align-items:center}
+/* v1.5: 휴대폰 — 표를 카드로 (열 순서에 맞춘 nth-child, 열을 바꾸면 여기도 수정) */
+@media screen and (max-width:800px){
+.hdr{padding:10px 12px}.hdr .sub{display:none}.hdr .me input{font-size:16px;padding:6px 8px;width:110px}
+.tabs{padding:10px 12px 0}.tabs button{flex:1;font-size:15px;padding:11px 0}
+.bar{padding:10px 12px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+.bar>*{grid-column:span 6}.bar label{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.bar select,.bar input:not([type=checkbox]){font-size:16px;padding:9px 8px;flex:1;min-width:0;width:100%}
+.bar input[type=checkbox]{width:22px;height:22px}
+#lfa{grid-column:span 3}.bar button{font-size:14px;min-height:42px;padding:4px;grid-column:span 2}.bar #lfa+button{grid-column:span 3}.bar #lfa+button+button{grid-column:span 2;font-size:12.5px;line-height:1.25}
+.sum{padding:0 12px}.sum div{padding:10px}.sum small{white-space:normal}.sum div:first-child{grid-column:1/-1}
+.wrap{padding:10px 12px;overflow:visible}
+#tbl,#tbl2{display:block;min-width:0!important;background:none;font-size:14px}
+#tbl tbody,#tbl2 tbody{display:block}
+#tbl tr,#tbl2 tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px 8px;background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:12px;margin-bottom:10px}
+#tbl tr:has(.b-over){border-left:5px solid #ef4444}#tbl tr:has(.b-plan){border-left:5px solid #f97316}
+#tbl tr:has(th),#tbl2 tr:has(th){display:none}
+#tbl td,#tbl2 td{border:0;padding:0;text-align:left;grid-column:span 2;overflow-wrap:anywhere}
+#tbl td::before,#tbl2 td::before{display:block;font-size:11px;font-weight:400;color:#64748b}
+#tbl td.empty{grid-column:1/-1;padding:24px 0;text-align:center}
+.tag{font-size:11.5px}.mnt{font-size:12.5px}
+.m1 .bar-g{height:20px;border-radius:10px}.m1 .bar-g em{font-size:13px;line-height:20px}
+.m1 td:nth-child(2){grid-column:1/-1!important;grid-row:2;font-size:16px}
+.m1 td:nth-child(1){grid-column:span 3!important;grid-row:1}.m1 td:nth-child(1) .b{font-size:13px;padding:3px 10px}
+.m1 td:nth-child(4){grid-column:span 3!important;grid-row:1;text-align:right!important;font-size:16px;font-weight:800;color:#312e81}
+.m1 td:nth-child(3),.m1 td:nth-child(7),.m1 td:nth-child(13){grid-column:1/-1!important}.m1 td:nth-child(3){grid-row:3}.m1 td:nth-child(7){grid-row:4}
+.m1 td:nth-child(5)::before{content:'주기'}.m1 td:nth-child(6)::before{content:'점검 후 타발수'}.m1 td:nth-child(8)::before{content:'남은 타발수'}
+.m1 td:nth-child(9)::before{content:'일평균(30일)'}.m1 td:nth-child(10)::before{content:'도래 예정'}.m1 td:nth-child(12)::before{content:'최근 생산'}
+.m1 td:nth-child(11){grid-column:1/-1!important;order:1}.m1 td:nth-child(11)::before{content:'최근 점검'}.m1 td:nth-child(11) div{display:inline;margin-left:6px;font-size:13px!important}
+.m1 td:nth-child(13){order:2;display:flex;gap:8px}
+#tbl .btn,#tbl2 .btn{font-size:15px;min-height:42px;padding:6px 14px;border-radius:8px}.m1 td:nth-child(13) .btn:first-child{flex:1}
+.m2 td:nth-child(1),.m2 td:nth-child(4){grid-row:1;grid-column:span 3!important}.m2 td:nth-child(4){text-align:right!important;font-size:16px;font-weight:800;color:#312e81}
+.m2 td:nth-child(2){grid-row:2;grid-column:1/-1!important;font-size:16px}.m2 td:nth-child(3){grid-row:3;grid-column:1/-1!important}
+.m2 td:nth-child(5)::before{content:'주기'}.m2 td:nth-child(6)::before{content:'MES 점검타발수'}.m2 td:nth-child(7)::before{content:'마감수량 기준'}.m2 td:nth-child(8)::before{content:'주기 대비'}.m2 td:nth-child(9)::before{content:'점검자'}.m2 td:nth-child(11)::before{content:'등록'}
+.m2 td:nth-child(10)::before{content:'내용'}.m2 td:nth-child(10){order:1;grid-column:1/-1!important}.m2 td:nth-child(12){order:2;grid-column:1/-1!important}.m2 td:nth-child(10):empty{display:none}
+.m3 td:nth-child(1),.m3 td:nth-child(2),.m3 td:nth-child(5){grid-column:1/-1!important}.m3 td:nth-child(1){font-size:16px}.m3 td:nth-child(3),.m3 td:nth-child(4){grid-column:span 3!important}
+.m3 td:nth-child(3)::before{content:'최근 30일 타발수'}.m3 td:nth-child(4)::before{content:'최근 생산'}
+.sec{padding:14px 12px 0}.sec span{display:block}.note{padding:0 12px}
+.dlg input,.dlg select,.dlg textarea{font-size:16px;padding:10px}.dlg label{font-size:13px}.dlg .ft button{flex:1;font-size:16px;min-height:46px}
+}
+</style>
+</head>
+<body>
+<div class="hdr">
+  <div><h1>🔧 금형 예방점검 도래</h1><div class="sub">연마 · 키카펀치 · 부품교체 · 수리 · 세척 · 정기보전 — 마감수량 기준 타발수로 도래 판정 (80% 임박 · 100% 도래)</div></div>
+  <div class="me">작업자 <input id="me" placeholder="이름" onchange="lsSet(this.value.trim())"></div>
+</div>
+<div class="tabs"><button id="tb1" class="on" onclick="tab(1)">도래 현황</button><button id="tb2" onclick="tab(2)">점검 이력</button></div>
+<div class="bar">
+  <label id="lfs">상태 <select id="fs" onchange="sumF='';render()"><option value="act">⚠️ 조치 대상 (도래·임박)</option><option value="">전체</option><option value="over">🔴 도래 (100%+)</option><option value="plan">🟠 임박 (80%+)</option><option value="ok">🟢 정상</option><option value="none">⚪ 점검 이력 없음</option></select></label>
+  <label>점검유형 <select id="ft" onchange="render()"><option value="">전체</option></select></label>
+  <label>검색 <input id="fq" placeholder="금형 · 품번 · 품명" size="14" oninput="render()"></label>
+  <label id="lfa" title="최근 90일 생산이 없고 설비에 장착되지도 않은 금형"><input type="checkbox" id="fa" onchange="render()"> 미생산 금형 포함</label>
+  <button onclick="load()">🔄 새로고침</button>
+  <button onclick="openImp()">📋 MES 이력·주기 가져오기</button>
+  <button class="w" onclick="xls()">📥 엑셀</button>
+  <button class="w" onclick="window.print()">🖨️ 인쇄</button>
+  <span id="st" style="color:#64748b;font-size:12px"></span>
+</div>
+<div class="sum" id="sum"></div>
+<div class="ptitle" id="ptitle"></div>
+<div class="wrap"><table id="tbl" class="m1"></table></div>
+<div id="noc"><div class="sec">❗ 주기 미등록 금형 <span style="font-weight:400;font-size:12px;color:#64748b">최근 30일 생산했지만 연마·키카펀치 주기가 없어 도래를 판정하지 못하는 금형</span></div>
+<div class="wrap"><table id="tbl2" class="m3" style="min-width:760px"></table></div></div>
+<div class="note">
+  · <b>타발수</b>: 현장 마감수량 기준. 마감 없는 날은 원재료 투입 기록 등으로 대체하고, 카운터가 고장 난 47·48호기는 생산일보(양품+불량+시타)로 계산합니다. 오늘 생산분은 마감 전까지 MES 값입니다.<br>
+  · <b>점검 당일</b>: 근무시간(08:30~18:00) 중 점검 시각 이후 비율만큼만 다음 주기로 셉니다. 하루 단위 자료라 약간의 오차가 있습니다.<br>
+  · <b>표시 대상</b>: 최근 90일 안에 생산했거나 설비에 장착된 금형입니다. 나머지는 「미생산 금형 포함」을 체크하면 나옵니다.<br>
+  · <b>점검 이력</b>: MES에 등록한 이력은 「MES 이력·주기 가져오기」로 붙여넣으면 반영됩니다. 금형 세척관리에 등록한 세척도 함께 반영됩니다. 이미 있는 이력은 중복 등록되지 않습니다. 여기서 등록한 점검은 MES로 넘어가지 않습니다.<br>
+  · <b>⚪ 점검 이력 없음</b>: 마지막 점검일을 몰라 생산실적 수집 시작일부터만 센 값입니다. 실제 타발수는 더 많을 수 있으니 최근 점검일을 등록하세요.<br>
+  · <b>MES 누적</b>: 마지막 점검이 생산실적 수집 시작 전이면 MES 누적타발수가 더 클 때 그 값을 씁니다.
+</div>
+
+<div class="dlg" id="dChk"><div>
+  <h3>🔧 점검 등록 — <span id="cMold"></span></h3>
+  <label>점검유형</label><select id="cTyp" onchange="chkInfo()"></select>
+  <label>점검 일시</label><input type="datetime-local" id="cAt" onchange="chkInfo()">
+  <label>점검자</label><input id="cBy">
+  <label>내용</label><textarea id="cMemo" rows="2" placeholder="예) 펀치 0.2mm 연마"></textarea>
+  <div id="cInfo" style="font-size:12px;color:#475569;margin-top:8px"></div>
+  <div class="ft"><button class="w" onclick="closeDlg()">취소</button><button onclick="saveChk()">저장</button></div>
+</div></div>
+<div class="dlg" id="dCyc"><div>
+  <h3>⚙️ 점검 주기 — <span id="yMold"></span></h3>
+  <div style="font-size:12px;color:#475569;margin-bottom:8px">MES에 등록된 주기(타)를 입력하세요. 비우면 그 유형은 관리하지 않습니다.<br>MES 자동 동기화를 쓰면 다음 동기화 때 MES 값으로 돌아가니 MES에서 바꾸세요.</div>
+  <div class="cyc" id="yBody"></div>
+  <div class="ft"><button class="w" onclick="closeDlg()">취소</button><button onclick="saveCyc()">저장</button></div>
+</div></div>
+<div class="dlg wide" id="dImp"><div>
+  <h3>📋 MES 이력·주기 가져오기</h3>
+  <div style="font-size:12px;color:#475569;line-height:1.6">MES 「점검이력」 또는 「예방점검주기」 화면에서 표를 복사해 붙여넣거나, 엑셀로 내려받은 파일을 선택하세요.<br>점검이력: 금형코드 · 점검유형 · 검사일자 · 주기 · 점검타발수 · 점검자<br>예방점검주기: 금형코드 · 점검유형 · 점검주기 (예: 연마 27,000 / 정기보전 3,600,000)</div>
+  <label>붙여넣기</label><textarea id="iTxt" rows="7" oninput="impParse(this.value.split(/\r?\n/).map(l=>l.split('\t')))"></textarea>
+  <label>또는 엑셀 파일</label><input type="file" id="iFile" accept=".xlsx,.xls,.csv" onchange="impFile(this.files[0])">
+  <div id="iInfo" style="font-size:12px;margin-top:8px"></div>
+  <div class="ft"><button class="w" onclick="closeDlg()">취소</button><button id="iBtn" onclick="impSave()" disabled>가져오기</button></div>
+</div></div>
+<div id="toast"></div>
+<script>
+const SB_URL='https://omngtyewdaqpphnzeate.supabase.co';
+const SB_KEY='sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D';
+const H={apikey:SB_KEY,Authorization:'Bearer '+SB_KEY};
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>(Math.round(n||0)).toLocaleString('ko-KR');
+function ymd(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function today(){return ymd(new Date());}
+function addDays(s,n){const d=new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,10));d.setDate(d.getDate()+n);return ymd(d);}
+function days(a,b){return Math.round((Date.UTC(+b.slice(0,4),+b.slice(5,7)-1,+b.slice(8,10))-Date.UTC(+a.slice(0,4),+a.slice(5,7)-1,+a.slice(8,10)))/864e5);}
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>t.style.display='none',2600);}
+
+async function getAll(path){
+  const out=[];let off=0;
+  for(;;){
+    const r=await fetch(SB_URL+'/rest/v1/'+path+'&limit=1000&offset='+off,{headers:H});
+    if(!r.ok)throw new Error(path.split('?')[0]+' 조회 실패 HTTP '+r.status);
+    const j=await r.json();out.push(...j);
+    if(j.length<1000)return out;off+=1000;
+  }
+}
+
+const TYPES=['연마','키카펀치','부품교체','수리','세척','정기보전'], PLAN=80, AVG_DAYS=30, ACT_DAYS=90, HMAX=500;
+const NUM='text-align:right';
+function lsSet(v){try{localStorage.setItem('ls_user',v);}catch(e){}}
+function lsGet(){try{return localStorage.getItem('ls_user')||'';}catch(e){return '';}}
+async function api(method,path,body,prefer){
+  const r=await fetch(SB_URL+'/rest/v1/'+path,{method,headers:Object.assign({'Content-Type':'application/json',Prefer:prefer||'return=minimal'},H),body:body?JSON.stringify(body):undefined});
+  if(!r.ok)throw new Error('저장 실패 HTTP '+r.status+' '+(await r.text()).slice(0,140));
+}
+let BY={},CHK=[],CYC=[],MNT={},ROWS=[],HIST=[],NOC=[],VIEW=[],DATA_START='',sumF='',TAB=1,cur='',IMP=[],IMPC=[],SYNC=null,IDX={};
+async function load(){
+  st.textContent='조회중...';
+  try{
+    const [dp,ck,cy,ms,kc]=await Promise.all([
+      getAll('mold_shot_daily?select=ymd,machine_code,item_code,item_name,mold_code,shot_qty,src&order=ymd,machine_code,item_code,mold_code,shot_qty'),
+      getAll('mold_pm_check?select=*&del=eq.false&order=checked_at,id'),
+      getAll('mold_pm_cycle?select=*&order=mold_code,typ'),
+      getAll('machine_status?select=machine_code,machine_name,current_mold&order=machine_code').catch(()=>[]),
+      getAll('kv_store?key=in.(mold_clean_v1,mold_pm_sync)&select=key,value&order=key').catch(()=>[])]);
+    const kv={};kc.forEach(r=>kv[r.key]=r.value);SYNC=kv.mold_pm_sync||null;
+    BY={};dp.forEach(r=>{if(r.mold_code)(BY[r.mold_code]=BY[r.mold_code]||[]).push(r);});
+    CYC=cy;
+    // 금형 세척관리 앱의 세척 이력 (세척일 당일 생산분은 세척 전으로 봄)
+    const cl=[];Object.entries(kv.mold_clean_v1||{}).forEach(([m,v])=>(v&&Array.isArray(v.hist)?v.hist:[]).forEach(h=>{if(h.d)cl.push({mold_code:m,typ:'세척',checked_at:h.d+'T18:00:00',cycle:(cy.find(c=>c.mold_code===m&&c.typ==='세척')||{}).cycle||null,mes_shots:null,checker:h.by||'',memo:h.memo||'',src:'세척관리'});}));
+    CHK=ck.concat(cl);
+    IDX={};CHK.forEach(c=>{const k=c.mold_code+'|'+c.typ;(IDX[k]=IDX[k]||[]).push(c);});MNT={};ms.forEach(m=>{if(m.current_mold)MNT[m.current_mold]=m.machine_name||m.machine_code;});
+    DATA_START=dp.length?dp[0].ymd:today();
+    const sel=ft.value;
+    ft.innerHTML='<option value="">전체</option>'+allTypes().map(t=>`<option>${esc(t)}</option>`).join('');ft.value=sel;
+    calc();render();
+    st.textContent='주기 등록 금형 '+new Set(CYC.map(c=>c.mold_code)).size+'개 · 점검 이력 '+fmt(CHK.length)+'건 · 생산 '+DATA_START+'~ · '+new Date().toTimeString().slice(0,5);
+    if(SYNC&&SYNC.at){const t=new Date(SYNC.at),old=Date.now()-t>864e5,p=x=>String(x).padStart(2,'0');st.innerHTML=esc(st.textContent)+` · <span class="${old?'warn':''}">MES 동기화 ${p(t.getMonth()+1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}${old?' (하루 넘게 멈춤)':''}</span>`;}
+  }catch(e){console.error(e);st.textContent='❌ '+e.message;}
+}
+function allTypes(){return [...new Set([...TYPES,...CYC.map(c=>c.typ),...CHK.map(c=>c.typ)])];}
+// 점검 시각 이후 남은 근무시간 비율 (08:30~18:00)
+function after(at){const m=+at.slice(11,13)*60+ +at.slice(14,16);return Math.min(1,Math.max(0,(1080-m)/570));}
+// a 시각 이후 ~ b 시각까지 타발수 (a='' 처음부터, b='' 현재까지)
+function shots(mold,a,b){
+  const da=a?a.slice(0,10):'',db=b?b.slice(0,10):'';let s=0;
+  for(const r of BY[mold]||[]){
+    let f=1;
+    if(da){if(r.ymd<da)continue;if(r.ymd===da)f=after(a);}
+    if(db){if(r.ymd>db)continue;if(r.ymd===db)f-=after(b);}
+    if(f>0)s+=(+r.shot_qty||0)*f;
+  }
+  return Math.round(s);
+}
+function lastOf(mold,typ,before){let x=null;for(const c of IDX[mold+'|'+typ]||[])if((!before||c.checked_at<before)&&(!x||c.checked_at>x.checked_at))x=c;return x;}
+function info(mold){const l=BY[mold]||[];return l[l.length-1]||{};}
+function sum30(mold){const f=addDays(today(),-AVG_DAYS);return (BY[mold]||[]).reduce((a,r)=>a+(r.ymd>f?+r.shot_qty||0:0),0);}
+function calc(){
+  const td=today(),lim=addDays(td,-ACT_DAYS);
+  ROWS=CYC.map(c=>{
+    const lc=lastOf(c.mold_code,c.typ),own=shots(c.mold_code,lc?lc.checked_at:'','');
+    // 마지막 점검이 생산실적 수집 시작 전이거나 없으면 MES 누적타발수와 비교해 큰 값을 쓴다
+    const early=!lc||lc.checked_at.slice(0,10)<DATA_START,mes=early&&c.mes_cum>own,since=mes?+c.mes_cum:own,pct=since/c.cycle*100,avg=sum30(c.mold_code)/AVG_DAYS,act=!!MNT[c.mold_code]||(info(c.mold_code).ymd||'')>=lim,remain=c.cycle-since,l=info(c.mold_code);
+    const from=lc?lc.checked_at.slice(0,10):DATA_START;
+    return {mold:c.mold_code,typ:c.typ,cycle:c.cycle,act,lc,early,mes,since,pct,avg,remain,l,st:pct>=100?'over':pct>=PLAN?'plan':lc?'ok':'none',eta:remain<=0?'도래':avg>0?addDays(td,Math.ceil(remain/avg)):'',
+      rep:(BY[c.mold_code]||[]).some(r=>r.src==='일보'&&r.ymd>=from),mnt:MNT[c.mold_code]||''};
+  }).sort((a,b)=>b.pct-a.pct);
+  HIST=CHK.map(c=>{const p=lastOf(c.mold_code,c.typ,c.checked_at);return Object.assign({},c,{l:info(c.mold_code),real:p&&p.checked_at.slice(0,10)>=DATA_START?shots(c.mold_code,p.checked_at,c.checked_at):null});}).sort((a,b)=>a.checked_at<b.checked_at?1:-1);
+  const has=new Set(CYC.filter(c=>c.typ==='연마'||c.typ==='키카펀치').map(c=>c.mold_code));
+  NOC=Object.keys(BY).filter(m=>!has.has(m)).map(m=>({mold:m,q:sum30(m),l:info(m),rep:BY[m].some(r=>r.src==='일보')})).filter(x=>x.q>0).sort((a,b)=>b.q-a.q);
+}
+function hit(mold,l,typ){const q=fq.value.trim().toUpperCase();return (!ft.value||!typ||ft.value===typ)&&(!q||(mold+' '+(l.item_code||'')+' '+(l.item_name||'')).toUpperCase().includes(q));}
+function rows(){const s=sumF||fs.value;return ROWS.filter(r=>(fa.checked||r.act)&&(s==='act'?(r.st==='over'||r.st==='plan'):!s||r.st===s)&&hit(r.mold,r.l,r.typ));}
+function hrows(){return HIST.filter(r=>hit(r.mold_code,r.l,r.typ));}
+const LB={over:['b-over','🔴 도래'],plan:['b-plan','🟠 임박'],ok:['b-ok','🟢 정상'],none:['b-none','⚪ 이력 없음']};
+function tab(n){TAB=n;tb1.className=n===1?'on':'';tb2.className=n===2?'on':'';render();}
+const part=l=>`${esc(l.item_code||'')}<div style="font-size:11px;color:#64748b">${esc(l.item_name||'')}</div>`;
+function render(){
+  const one=TAB===1;tbl.className=one?'m1':'m2';sum.style.display=noc.style.display=one?'':'none';lfs.style.display=lfa.style.display=one?'':'none';
+  ptitle.textContent=(one?'금형 예방점검 도래 현황 · ':'금형 예방점검 이력 · ')+today()+' · 마감수량 기준';
+  if(!one){
+    const hall=hrows();VIEW=hall.slice(0,HMAX);
+    if(hall.length>HMAX)ptitle.textContent+=` · 전체 ${fmt(hall.length)}건 중 최근 ${HMAX}건 표시 (검색하면 이전 이력도 나옵니다 · 엑셀은 전체)`;
+    tbl.innerHTML=VIEW.length?'<tr><th>검사일시</th><th>금형</th><th>품번 · 품명</th><th>점검유형</th><th style="'+NUM+'">주기</th><th style="'+NUM+'">MES 점검타발수</th><th style="'+NUM+'">마감수량 기준</th><th style="'+NUM+'">주기 대비</th><th>점검자</th><th>내용</th><th>등록</th><th class="noprint"></th></tr>'+VIEW.map((r,i)=>{
+      const v=Math.max(r.real||0,r.mes_shots||0),p=r.cycle&&v?v/r.cycle*100:0;
+      return `<tr><td>${esc(r.checked_at.slice(0,16).replace('T',' '))}</td><td><b>${esc(r.mold_code)}</b></td><td>${part(r.l)}</td><td>${esc(r.typ)}</td><td class="r">${r.cycle?fmt(r.cycle):'-'}</td><td class="r">${r.mes_shots==null?'-':fmt(r.mes_shots)}</td><td class="r">${r.real==null?'<span style="color:#64748b">-</span>':'<b>'+fmt(r.real)+'</b>'}</td><td class="r ${p>=120?'warn':''}">${p?p.toFixed(0)+'%':'-'}</td><td>${esc(r.checker)}</td><td>${esc(r.memo)}</td><td>${esc(r.src)}</td><td class="noprint">${r.id?`<a href="#" onclick="delChk(${i});return false" style="font-size:11px;color:#b91c1c">삭제</a>`:''}</td></tr>`;}).join(''):'<tr><td class="empty">점검 이력이 없습니다</td></tr>';
+    return;
+  }
+  const n=s=>{const a=ROWS.filter(r=>(fa.checked||r.act)&&r.st===s),m=new Set(a.map(r=>r.mold)).size,t=new Set(a.filter(r=>r.mnt).map(r=>r.mold)).size;
+    return a.length+'<small style="font-size:13px;font-weight:600">건</small> <small style="font-size:13px;font-weight:600;color:#475569">· 금형 '+m+'벌'+(s==='over'&&m?' (장착 '+t+' · 미장착 '+(m-t)+')':'')+'</small>';};
+  sum.innerHTML=[['over','🔴 도래 (100%+)',n('over')],['plan','🟠 임박 (80%+)',n('plan')],['ok','🟢 정상',n('ok')],['none','⚪ 점검 이력 없음',n('none')],['noc','❗ 주기 미등록 금형',NOC.length+'<small style="font-size:13px;font-weight:600">벌</small>']].map(([k,l,v])=>`<div class="${sumF===k?'on':''}" onclick="card('${k}')"><b>${v}</b><span>${l}</span></div>`).join('');
+  VIEW=rows();
+  tbl.innerHTML=VIEW.length?'<tr><th>상태</th><th>금형</th><th>품번 · 품명</th><th>점검유형</th><th style="'+NUM+'">주기</th><th style="'+NUM+'">점검 후 타발수</th><th>도달률</th><th style="'+NUM+'">남은 타발수</th><th style="'+NUM+'">일평균(30일)</th><th>도래 예정</th><th>최근 점검</th><th>최근 생산</th><th class="noprint"></th></tr>'+VIEW.map((r,i)=>{
+    const [c,l]=LB[r.st],col=r.st==='over'?'#ef4444':r.st==='plan'?'#f97316':'#22c55e';
+    return `<tr><td><span class="b ${c}">${l}</span></td><td><b>${esc(r.mold)}</b>${r.mnt?`<span class="mnt"> · ${esc(r.mnt)} 장착중</span>`:''}${r.rep?'<span class="tag">카운터 고장 · 일보 기준</span>':''}</td><td>${part(r.l)}</td><td>${esc(r.typ)}</td><td class="r">${fmt(r.cycle)}</td><td class="r"><b>${fmt(r.since)}</b>${r.mes?'<span class="tag">MES 누적</span>':r.early&&r.lc?`<span class="tag">${esc(DATA_START.slice(5))} 이후만</span>`:''}</td>
+    <td><div class="bar-g"><i style="width:${Math.min(r.pct,100)}%;background:${col}"></i><s></s><em>${r.pct.toFixed(0)}%</em></div></td><td class="r ${r.remain<0?'warn':''}">${r.remain<0?'초과 '+fmt(-r.remain):fmt(r.remain)}</td><td class="r">${fmt(r.avg)}</td><td>${r.eta==='도래'?'<b class="warn">도래</b>':esc(r.eta||'-')}</td>
+    <td>${r.lc?esc(r.lc.checked_at.slice(0,16).replace('T',' '))+'<div style="font-size:11px;color:#64748b">'+esc(r.lc.checker)+'</div>':'<span style="color:#6d28d9;font-size:11px">이력 없음 ('+esc(DATA_START.slice(5))+'~ 누적)</span>'}</td><td>${esc(r.l.ymd||'-')}</td>
+    <td class="noprint"><button class="btn" onclick="openChk(VIEW[${i}].mold,VIEW[${i}].typ)">점검 등록</button> <button class="btn w" onclick="openCyc(VIEW[${i}].mold)">주기</button></td></tr>`;}).join(''):'<tr><td class="empty">해당 금형이 없습니다</td></tr>';
+  const nl=NOC.filter(r=>hit(r.mold,r.l,''));
+  NVIEW=nl;
+  tbl2.innerHTML=nl.length?'<tr><th>금형</th><th>품번 · 품명</th><th style="'+NUM+'">최근 30일 타발수</th><th>최근 생산</th><th class="noprint"></th></tr>'+nl.map((r,i)=>`<tr><td><b>${esc(r.mold)}</b>${r.rep?'<span class="tag">카운터 고장 호기 생산 · MES에 도래가 안 뜰 수 있음</span>':''}</td><td>${part(r.l)}</td><td class="r"><b>${fmt(r.q)}</b></td><td>${esc(r.l.ymd)}</td><td class="noprint"><button class="btn" onclick="openCyc(NVIEW[${i}].mold)">주기 등록</button></td></tr>`).join(''):'<tr><td class="empty">없음</td></tr>';
+}
+let NVIEW=[];
+function card(k){if(k==='noc'){noc.scrollIntoView({behavior:'smooth'});return;}sumF=sumF===k?'':k;render();}
+function closeDlg(){document.querySelectorAll('.dlg').forEach(d=>d.style.display='none');}
+function need(id){const v=document.getElementById(id).value.trim();if(!v){toast('작업자(점검자) 이름을 입력하세요');}return v;}
+
+/* ---------- 점검 등록 ---------- */
+function openChk(mold,typ){
+  cur=mold;cMold.textContent=mold;cTyp.innerHTML=allTypes().map(t=>`<option>${esc(t)}</option>`).join('');cTyp.value=typ;
+  cAt.value=today()+'T'+new Date().toTimeString().slice(0,5);cBy.value=me.value.trim();cMemo.value='';chkInfo();dChk.style.display='flex';
+}
+function chkVal(){const at=cAt.value;if(!at)return null;const p=lastOf(cur,cTyp.value,at),c=CYC.find(x=>x.mold_code===cur&&x.typ===cTyp.value);return {at,p,c,q:shots(cur,p?p.checked_at:'',at)};}
+function chkInfo(){const v=chkVal();cInfo.innerHTML=v?`직전 점검 ${v.p?esc(v.p.checked_at.slice(0,16).replace('T',' ')):'없음'} · 이후 <b>${fmt(v.q)}타</b>${v.c?' / 주기 '+fmt(v.c.cycle)+'타':' (주기 미등록)'} · 저장하면 0타부터 다시 셉니다.`:'';}
+async function saveChk(){
+  const v=chkVal();if(!v){toast('점검 일시를 입력하세요');return;}
+  if(v.at.slice(0,10)>today()){toast('미래 날짜는 등록할 수 없습니다');return;}
+  const by=need('cBy');if(!by)return;lsSet(by);me.value=by;
+  try{await api('POST','mold_pm_check',{mold_code:cur,typ:cTyp.value,checked_at:v.at,cycle:v.c?v.c.cycle:null,checker:by,memo:cMemo.value.trim(),src:'화면'});closeDlg();await load();toast('✅ '+cur+' '+cTyp.value+' 점검 등록');}
+  catch(e){alert(e.message.includes('409')?'같은 일시의 점검이 이미 있습니다.':e.message);}
+}
+async function delChk(i){
+  const r=VIEW[i];if(!confirm(r.mold_code+' '+r.typ+' '+r.checked_at.slice(0,16).replace('T',' ')+' 이력을 삭제할까요?'))return;
+  try{await api('PATCH','mold_pm_check?id=eq.'+r.id,{del:true});await load();toast('삭제됨');}catch(e){alert(e.message);}
+}
+/* ---------- 주기 ---------- */
+function openCyc(mold){
+  cur=mold;yMold.textContent=mold;
+  yBody.innerHTML=allTypes().map(t=>{const c=CYC.find(x=>x.mold_code===mold&&x.typ===t);return `<span>${esc(t)}</span><input type="number" min="1000" step="1000" data-t="${esc(t)}" value="${c?c.cycle:''}">`;}).join('');dCyc.style.display='flex';
+}
+async function saveCyc(){
+  const up=[],del=[];
+  for(const e of yBody.querySelectorAll('input')){const v=e.value.trim(),t=e.dataset.t,o=CYC.find(x=>x.mold_code===cur&&x.typ===t);
+    if(v){const n=Math.round(+v);if(!(n>=1000)){toast(t+' 주기는 1,000 이상');return;}if(!o||o.cycle!==n)up.push({mold_code:cur,typ:t,cycle:n,set_by:me.value.trim()||null,set_at:new Date().toISOString()});}
+    else if(o)del.push(t);}
+  if(del.length&&!confirm(del.join(', ')+' 주기를 지우면 도래 판정에서 빠집니다. 계속할까요?'))return;
+  try{
+    if(up.length)await api('POST','mold_pm_cycle?on_conflict=mold_code,typ',up,'resolution=merge-duplicates,return=minimal');
+    for(const t of del)await api('DELETE','mold_pm_cycle?mold_code=eq.'+encodeURIComponent(cur)+'&typ=eq.'+encodeURIComponent(t));
+    closeDlg();await load();toast('✅ 주기 저장');
+  }catch(e){alert(e.message);}
+}
+/* ---------- MES 이력 가져오기 ---------- */
+function openImp(){iTxt.value='';iFile.value='';IMP=[];IMPC=[];iInfo.textContent='';iBtn.disabled=true;dImp.style.display='flex';}
+function impFile(f){if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const wb=XLSX.read(rd.result,{cellDates:false});impParse(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''}));}catch(e){iInfo.textContent='❌ 파일을 읽지 못했습니다: '+e.message;}};rd.readAsArrayBuffer(f);}
+function impParse(lines){
+  const map={},cm={},ty=allTypes();let bad=0;
+  for(const row of lines){
+    const c=row.map(x=>String(x==null?'':x).trim()).filter(Boolean);if(c.length<3)continue;
+    const mold=c.find(x=>/^\d{2}[A-Z]{3}\d{3}[A-Z](_\w+)?$/.test(x)),di=c.findIndex(x=>/^\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}/.test(x));
+    if(mold&&di<0){   // 예방점검주기 표: 점검유형 바로 뒤 숫자가 주기
+      const ti=c.findIndex(x=>ty.includes(x.replace(/키커/,'키카'))),n=ti>=0?+String(c[ti+1]||'').replace(/,/g,''):NaN;
+      if(n>=1000){const t=c[ti].replace(/키커/,'키카');cm[mold+'|'+t]={mold_code:mold,typ:t,cycle:Math.round(n)};}else bad++;
+      continue;
+    }
+    if(!mold||di<1){if(di>=0)bad++;continue;}
+    const m=c[di].match(/^(\d{4})\D(\d{1,2})\D(\d{1,2})(?:\D+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/),p=x=>String(x||0).padStart(2,'0');
+    let typ=c[di-1].replace(/키커/,'키카'),rest=c.slice(di+1),nums=[];
+    while(rest.length&&/^[\d,]+(\.0+)?$/.test(rest[0]))nums.push(Math.round(+rest.shift().replace(/,/g,'')));
+    if(!m||+m[2]>12||+m[3]>31||!/^[가-힣][가-힣\s()·\/]*$/.test(typ)||!nums.length){bad++;continue;}
+    const at=`${m[1]}-${p(m[2])}-${p(m[3])}T${m[4]?p(m[4]):'12'}:${p(m[5])}:${p(m[6])}`;
+    map[mold+'|'+typ+'|'+at]={mold_code:mold,typ,checked_at:at,cycle:nums[0]||null,mes_shots:nums.length>1?nums[1]:null,checker:rest[0]||null,src:'MES',del:false};
+  }
+  const all=Object.values(map),have=new Set(CHK.map(c=>c.mold_code+'|'+c.typ+'|'+c.checked_at.slice(0,16)));
+  IMP=all.filter(r=>!have.has(r.mold_code+'|'+r.typ+'|'+r.checked_at.slice(0,16)));
+  const ca=Object.values(cm);IMPC=ca.filter(r=>{const o=CYC.find(c=>c.mold_code===r.mold_code&&c.typ===r.typ);return !o||o.cycle!==r.cycle;});
+  const ct=ca.length?`<div>읽은 주기 <b>${ca.length}</b>건 · 새로 등록/변경 <b>${IMPC.length}</b>건</div>`+(IMPC.length?'<div style="max-height:180px;overflow:auto;margin-top:6px"><table style="min-width:0">'+IMPC.map(r=>{const o=CYC.find(c=>c.mold_code===r.mold_code&&c.typ===r.typ);return `<tr><td>${esc(r.mold_code)}</td><td>${esc(r.typ)}</td><td class="r">${o?fmt(o.cycle)+' → ':''}<b>${fmt(r.cycle)}</b></td></tr>`;}).join('')+'</table></div>':''):'';
+  iInfo.innerHTML=ct+(all.length||bad?`읽은 이력 <b>${all.length}</b>건 · 새 이력 <b>${IMP.length}</b>건 · 이미 있음 ${all.length-IMP.length}건${bad?` · <span class="warn">읽지 못한 줄 ${bad}개</span>`:''}`+(IMP.length?'<div style="max-height:180px;overflow:auto;margin-top:6px"><table style="min-width:0">'+IMP.slice(0,200).map(r=>`<tr><td>${esc(r.mold_code)}</td><td>${esc(r.typ)}</td><td>${esc(r.checked_at.replace('T',' '))}</td><td class="r">${r.cycle?fmt(r.cycle):'-'}</td><td class="r">${r.mes_shots==null?'-':fmt(r.mes_shots)}</td><td>${esc(r.checker)}</td></tr>`).join('')+'</table></div>':''):'');
+  iBtn.disabled=!IMP.length&&!IMPC.length;
+}
+async function impSave(){
+  iBtn.disabled=true;
+  try{
+    if(IMP.length)await api('POST','mold_pm_check?on_conflict=mold_code,typ,checked_at',IMP,'resolution=merge-duplicates,return=minimal');
+    // 주기: 기존 이력보다 최신인 점검의 주기만 반영
+    const cy={};IMP.slice().sort((a,b)=>a.checked_at<b.checked_at?-1:1).forEach(r=>{const l=lastOf(r.mold_code,r.typ);if(r.cycle>=1000&&(!l||r.checked_at>l.checked_at||!CYC.some(c=>c.mold_code===r.mold_code&&c.typ===r.typ)))cy[r.mold_code+'|'+r.typ]={mold_code:r.mold_code,typ:r.typ,cycle:r.cycle,set_by:'MES',set_at:new Date().toISOString()};});
+    IMPC.forEach(r=>{cy[r.mold_code+'|'+r.typ]=Object.assign({set_by:'MES',set_at:new Date().toISOString()},r);});
+    const up=Object.values(cy);if(up.length)await api('POST','mold_pm_cycle?on_conflict=mold_code,typ',up,'resolution=merge-duplicates,return=minimal');
+    const n=IMP.length,k=IMPC.length;closeDlg();await load();toast('✅ MES '+[n?'이력 '+n+'건':'',k?'주기 '+k+'건':''].filter(Boolean).join(' · ')+' 가져옴');
+  }catch(e){alert(e.message);iBtn.disabled=false;}
+}
+/* ---------- 엑셀 ---------- */
+function xls(){
+  const d=TAB===1?rows().map(r=>({상태:LB[r.st][1].replace(/^\S+\s/,''),금형:r.mold,품번:r.l.item_code||'',품명:r.l.item_name||'',점검유형:r.typ,주기:r.cycle,점검후타발수:r.since,'도달률(%)':Math.round(r.pct),남은타발수:r.remain,'일평균(30일)':Math.round(r.avg),도래예정:r.eta,최근점검:r.lc?r.lc.checked_at.slice(0,16).replace('T',' '):'없음',점검자:r.lc?r.lc.checker:'',비고:[r.rep?'카운터 고장 · 일보 기준':'',r.mes?'MES 누적타발수 사용':''].filter(Boolean).join(', ')}))
+    :hrows().map(r=>({검사일시:r.checked_at.slice(0,16).replace('T',' '),금형:r.mold_code,품번:r.l.item_code||'',품명:r.l.item_name||'',점검유형:r.typ,주기:r.cycle,MES점검타발수:r.mes_shots,마감수량기준:r.real,점검자:r.checker,내용:r.memo}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(d),TAB===1?'도래현황':'점검이력');XLSX.writeFile(wb,'금형예방점검_'+(TAB===1?'도래현황_':'이력_')+today()+'.xlsx');
+}
+const $=i=>document.getElementById(i);
+const st=$('st'),fs=$('fs'),ft=$('ft'),fq=$('fq'),sum=$('sum'),noc=$('noc'),lfs=$('lfs'),lfa=$('lfa'),fa=$('fa'),tbl=$('tbl'),tbl2=$('tbl2'),tb1=$('tb1'),tb2=$('tb2'),ptitle=$('ptitle'),cMold=$('cMold'),cTyp=$('cTyp'),cAt=$('cAt'),cBy=$('cBy'),cMemo=$('cMemo'),cInfo=$('cInfo'),dChk=$('dChk'),dCyc=$('dCyc'),dImp=$('dImp'),yMold=$('yMold'),yBody=$('yBody'),iTxt=$('iTxt'),iFile=$('iFile'),iInfo=$('iInfo'),iBtn=$('iBtn'),me=$('me');
+me.value=lsGet();
+document.querySelectorAll('.dlg').forEach(d=>d.addEventListener('mousedown',e=>{if(e.target===d)closeDlg();}));
+load();
+</script>
+</body>
+</html>

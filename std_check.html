@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>5대표준류 일치성 점검 v2.5</title>
+<title>5대표준류 일치성 점검 v2.6</title>
 <!-- SQ 1_1 표준류 작성 및 준수상태 — 「5대표준류 일치성 점검 지침서」에 따른 년간 점검계획 · 품번별 평가시트 · 시정조치 · 결과 보고
      저장 : 스마트팩토리 kv_store 'std_check_v1' = { years:{ 'YYYY':{ items:[{no,cust,car,name,pn}], marks:{품번:[12]}, evals:{품번:{...}} } } }
      ● 는 평가 저장 시 자동 (평가월) · ○ 계획 / ◎ 연기 는 계획 탭에서 칸을 눌러 지정 · 평가자·검증자는 이름 입력(PIN 없음, v2.5) -->
@@ -80,7 +80,7 @@ th{background:#e0ecff;white-space:nowrap}
 </head>
 <body>
 <div class="hdr">
-  <div><h1>📑 5대표준류 일치성 점검 <span style="font-size:12px;opacity:.75;font-weight:400">v2.4</span></h1><div class="sub">SQ 1_1 · 도면 · 관리계획서 · 작업표준서 · 검사기준서 · 자주/공정검사 성적서 — 계획 → 평가 → 시정조치 → 보고</div></div>
+  <div><h1>📑 5대표준류 일치성 점검 <span style="font-size:12px;opacity:.75;font-weight:400">v2.6</span></h1><div class="sub">SQ 1_1 · 도면 · 관리계획서 · 작업표준서 · 검사기준서 · 자주/공정검사 성적서 — 계획 → 평가 → 시정조치 → 보고</div></div>
   <div class="r"><span id="st">불러오는 중…</span><select id="yr" onchange="setYear(this.value)"></select></div>
 </div>
 <div class="tabs">
@@ -453,7 +453,24 @@ function newYear(){
   save(D=>{if(D.years[ny])return;const src=D.years[Y];D.years[ny]={items:src.items.map(i=>Object.assign({},i)),marks:Object.fromEntries(src.items.map(i=>[i.pn,Array(12).fill('')])),evals:{}};}).then(()=>{Y=ny;paintAll();}).catch(e=>alert(e.message));
 }
 
-(async()=>{try{await load();if(!DB.years[Y])Y=Object.keys(DB.years).sort().pop();st('스마트팩토리 연결');paintAll();}catch(e){st('불러오기 실패 — '+e.message);DB={years:{'2026':seedYear()}};Y='2026';paintAll();}})();
+/* [연도 자동 생성] 올해(12월부터는 내년도) 점검계획이 없으면 직전 연도로 자동 생성
+   · 품번 목록 복사 · 월별 계획: 직전 연도 계획(○)·실시(●) 월을 같은 달 ○(계획)로 이월 · 평가 기록은 비움
+   · save() 가 서버 최신본을 읽은 뒤 없는 연도만 추가 → 다른 기기 입력·이미 만든 연도는 덮어쓰지 않음 */
+async function autoYears(){
+  const d=new Date(), cy=d.getFullYear(), tg=[cy].concat(d.getMonth()===11?[cy+1]:[]).map(String);
+  const miss=tg.filter(t=>!DB.years[t]&&Object.keys(DB.years).some(y=>y<t));
+  if(!miss.length) return [];
+  await save(D=>{miss.forEach(t=>{ if(D.years[t]) return;
+    const sy=Object.keys(D.years).filter(y=>y<t).sort().pop(); if(!sy) return; const src=D.years[sy];
+    D.years[t]={items:(src.items||[]).map(i=>Object.assign({},i)),
+      marks:Object.fromEntries((src.items||[]).map(i=>{const m=Array(12).fill(''), o=src.marks&&src.marks[i.pn]||[];
+        /* 시행(●)한 달이 있으면 그 달만, 없으면 계획(○) 달 → 내년 계획 ○ (연 1회, 계획이 남은 채 다른 달 시행해도 중복 안 됨) */
+        const hasDone=o.includes('●'); o.forEach((v,k)=>{ if(hasDone?v==='●':v==='○') m[k]='○'; }); return [i.pn,m];})),
+      evals:{}, auto:{from:sy,at:new Date().toISOString()}};
+  });});
+  return miss;
+}
+(async()=>{try{await load();let made=[];try{made=await autoYears();}catch(e){console.warn('[연도 자동생성]',e);}if(!DB.years[Y])Y=Object.keys(DB.years).filter(y=>y<=Y).sort().pop()||Object.keys(DB.years).sort().pop();if(made.length)setTimeout(()=>st('📅 '+made.join(', ')+'년 점검계획 자동 생성 (직전 연도 품번·계획월 이월)'),1500);st('스마트팩토리 연결');paintAll();}catch(e){st('불러오기 실패 — '+e.message);DB={years:{'2026':seedYear()}};Y='2026';paintAll();}})();
 </script>
 </body>
 </html>
