@@ -253,7 +253,7 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text
   <!-- 텔레그램 -->
   <div class="card">
     <div class="card-title">📨 알림 설정 (마스터 연동)</div>
-    <div style="font-size:10px;color:var(--text3);margin-bottom:8px;padding:6px 8px;background:rgba(88,101,242,.08);border-radius:6px">💡 텔레그램/디스코드 수신자는 <b>마스터 관리</b>의 🧯소방점검 카테고리에서 등록합니다<br>· fire_telegram: Bot Token(sort=0) + 이름:ChatID<br>· fire_discord: Webhook URL</div>
+    <div style="font-size:10px;color:var(--text3);margin-bottom:8px;padding:6px 8px;background:rgba(88,101,242,.08);border-radius:6px">💡 텔레그램/디스코드 수신자는 <b>마스터 관리</b>의 🧯소방점검 카테고리에서 등록합니다<br>· fire_telegram: 이름:ChatID (봇 토큰은 적지 않습니다)<br>· fire_discord: Webhook URL</div>
     <div id="notifyStatus" style="font-size:12px;color:var(--text2);padding:8px;background:var(--bg);border-radius:8px;margin-bottom:8px"></div>
     <div style="display:flex;gap:6px">
       <button type="button" onclick="testNotify()" style="flex:1;padding:10px;background:linear-gradient(135deg,#7c3aed,#a78bfa);border:none;border-radius:8px;color:#fff;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit">📨 텔레그램 테스트</button>
@@ -717,20 +717,17 @@ async function submitCheck(){
 }
 
 // ===== 알림 발송 (텔레그램 + 디스코드 — 마스터 common_code 기반) =====
-let _fireTgBot='',_fireTgUsers=[],_fireDiscordUrls=[];
-
-function decodeTgToken(enc){const key='smtec';const d=atob(enc);let r='';for(let i=0;i<d.length;i++)r+=String.fromCharCode(d.charCodeAt(i)^key.charCodeAt(i%key.length));return r}
+let _fireTgUsers=[],_fireDiscordUrls=[];
 
 async function loadNotifyConfig(){
   if(!isConfigured())return;
-  // 1) fire_telegram (sort_order=0: Bot Token(XOR), 나머지: 이름:ChatID)
+  // 1) fire_telegram (이름:ChatID) — 봇 토큰은 서버 중계(tg-relay)에만 있다
   try{
     const data=await sbSelect('common_code',{code_group:'eq.fire_telegram'},'sort_order.asc',50);
     if(data&&data.length){
       data.forEach(r=>{
         const v=String(r.code_value||'').trim();
-        if(r.sort_order===0){try{_fireTgBot=decodeTgToken(v)}catch(e){_fireTgBot=v}}
-        else if(v){
+        if(v&&r.sort_order!==0){
           const parts=v.split(':');
           if(parts.length>=2)_fireTgUsers.push({name:parts[0],chat_id:parts.slice(1).join(':')});
           else _fireTgUsers.push({name:'수신자'+r.sort_order,chat_id:v});
@@ -739,10 +736,10 @@ async function loadNotifyConfig(){
     }
   }catch(e){}
   // fallback: 기존 telegram code_group
-  if(!_fireTgBot||!_fireTgUsers.length){
+  if(!_fireTgUsers.length){
     try{
       const data=await sbSelect('common_code',{code_group:'eq.telegram'},'sort_order.asc',20);
-      if(data&&data.length)data.forEach(r=>{const v=String(r.code_value||'').trim();if(r.sort_order===0&&!_fireTgBot){try{_fireTgBot=decodeTgToken(v)}catch(e){_fireTgBot=v}}else if(v&&!_fireTgUsers.find(u=>u.chat_id===v))_fireTgUsers.push({name:r.note||'수신자'+r.sort_order,chat_id:v})});
+      if(data&&data.length)data.forEach(r=>{const v=String(r.code_value||'').trim();if(v&&r.sort_order!==0&&!_fireTgUsers.find(u=>u.chat_id===v))_fireTgUsers.push({name:r.note||'수신자'+r.sort_order,chat_id:v})});
     }catch(e){}
   }
   // 2) fire_discord
@@ -754,7 +751,7 @@ async function loadNotifyConfig(){
 
 async function sendNotify(row,details,items){
   // 로드 안됐으면 로드
-  if(!_fireTgBot&&!_fireTgUsers.length&&!_fireDiscordUrls.length)await loadNotifyConfig();
+  if(!_fireTgUsers.length&&!_fireDiscordUrls.length)await loadNotifyConfig();
 
   const checks=items.map(item=>{const d=details[item.name];return(d.status==='NG'?'❌':'✅')+' '+item.name+': '+d.status+(d.note?' ('+d.note+')':'')}).join('\n');
   const status=row.ng_count?'⚠️ 이상발생 '+row.ng_count+'건':'✅ 전체 이상없음';
@@ -765,9 +762,9 @@ async function sendNotify(row,details,items){
   items.forEach(item=>{const d=details[item.name];if(d.status==='NG'&&d.photos&&d.photos.length){d.photos.forEach(url=>{if(url.startsWith('http'))ngPhotos.push({item:item.name,url})})}});
 
   // 1) 텔레그램 발송
-  if(_fireTgBot&&_fireTgUsers.length){
-    for(const u of _fireTgUsers){try{await fetch(`https://api.telegram.org/bot${_fireTgBot}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:msg})})}catch(e){}}
-    if(ngPhotos.length){for(const u of _fireTgUsers){for(const p of ngPhotos){try{await fetch(`https://api.telegram.org/bot${_fireTgBot}/sendPhoto`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,photo:p.url,caption:`🧯 지적사항\n📍 ${row.zone}\n❌ ${p.item}`})})}catch(e){}}}}
+  if(_fireTgUsers.length){
+    for(const u of _fireTgUsers){try{await fetch(`https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendMessage?p=fire_check`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:msg})})}catch(e){}}
+    if(ngPhotos.length){for(const u of _fireTgUsers){for(const p of ngPhotos){try{await fetch(`https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendPhoto?p=fire_check`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,photo:p.url,caption:`🧯 지적사항\n📍 ${row.zone}\n❌ ${p.item}`})})}catch(e){}}}}
   }
 
   // 2) 디스코드 발송
@@ -809,7 +806,7 @@ function loadSettingsUI(){
 function renderNotifyStatus(){
   const c=document.getElementById('notifyStatus');if(!c)return;
   let html='';
-  html+=_fireTgBot?'🟢 텔레그램: Bot 설정됨, '+_fireTgUsers.length+'명 수신자':'🔴 텔레그램: 미설정 (마스터 → 소방점검 → fire_telegram)';
+  html+=_fireTgUsers.length?'🟢 텔레그램: '+_fireTgUsers.length+'명 수신자':'🔴 텔레그램: 미설정 (마스터 → 소방점검 → fire_telegram)';
   html+='<br>'+(_fireDiscordUrls.length?'🟢 디스코드: '+_fireDiscordUrls.length+'개 Webhook':'🔴 디스코드: 미설정 (마스터 → 소방점검 → fire_discord)');
   c.innerHTML=html;
 }
@@ -823,12 +820,11 @@ function saveSettings(){
 
 async function testNotify(){
   const st=document.getElementById('notifyTestResult');
-  if(!_fireTgBot||!_fireTgUsers.length){await loadNotifyConfig()}
-  if(!_fireTgBot){st.textContent='❌ Bot Token 없음 (마스터에서 fire_telegram 등록 필요)';st.style.color='#ef4444';return}
+  if(!_fireTgUsers.length){await loadNotifyConfig()}
   if(!_fireTgUsers.length){st.textContent='❌ 수신자 없음';st.style.color='#ef4444';return}
-  st.textContent='전송 중...';st.style.color='var(--accent)';let ok=0;
-  for(const u of _fireTgUsers){try{const r=await fetch(`https://api.telegram.org/bot${_fireTgBot}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:`🧯 소방점검 텔레그램 테스트\n수신자: ${u.name}\n시간: ${new Date().toLocaleString()}`})});const d=await r.json();if(d.ok)ok++}catch(e){}}
-  st.textContent='텔레그램: '+ok+'/'+_fireTgUsers.length+'명 성공';st.style.color=ok?'#22c55e':'#ef4444';
+  st.textContent='전송 중...';st.style.color='var(--accent)';let ok=0,why='';
+  for(const u of _fireTgUsers){try{const r=await fetch(`https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendMessage?p=fire_check`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:`🧯 소방점검 텔레그램 테스트\n수신자: ${u.name}\n시간: ${new Date().toLocaleString()}`})});const d=await r.json();if(d.ok)ok++;else why=d.description}catch(e){why='서버 연결 실패'}}
+  st.textContent='텔레그램: '+ok+'/'+_fireTgUsers.length+'명 성공'+(why?' · '+why:'');st.style.color=ok?'#22c55e':'#ef4444';
 }
 
 async function testDiscord(){
@@ -856,7 +852,7 @@ async function testSbConn(){
 
 function updateConnInfo(){
   const s=getSettings();const sbOk=!!(s.sb_url&&s.sb_key);
-  const tgOk=!!(_fireTgBot&&_fireTgUsers.length);const dcOk=!!_fireDiscordUrls.length;
+  const tgOk=!!_fireTgUsers.length;const dcOk=!!_fireDiscordUrls.length;
   document.getElementById('stgConnInfo').innerHTML=`${sbOk?'🟢':'🔴'} Supabase: ${sbOk?'설정됨':'미설정'}<br>${tgOk?'🟢':'🔴'} 텔레그램: ${tgOk?_fireTgUsers.length+'명':'미설정'}<br>${dcOk?'🟢':'🔴'} 디스코드: ${dcOk?_fireDiscordUrls.length+'개':'미설정'}`;
 }
 
