@@ -338,7 +338,12 @@
       detach_type: type, detach_remain_kg: remainKg == null ? null : remainKg,
       status: type === 'consumed' ? 'consumed' : 'detached'
     });
-    // 불량 소재 / 잘못된 입고 → 그 HEAT 사용금지(블랙리스트) 등록 (장착 화면 탈착 모달과 같은 처리)
+    await afterDetach(req, row, type, u);
+    await cancelMesInput(req, row, type);
+  }
+
+  // 불량 소재 / 잘못된 입고 → 그 HEAT 사용금지(블랙리스트) 등록 (장착 화면 탈착 모달과 같은 처리)
+  async function afterDetach(req, row, type, u) {
     if ((type === 'defect' || type === 'wrong_receipt') && row.heat_no) {
       try {
         await req('POST', T_EXCLUDED, {
@@ -348,7 +353,27 @@
       } catch (e) { console.warn('[블랙리스트 등록 실패]', e); }
     }
     if (type === 'defect') await logMaterialDefect(req, row, u);
-    await cancelMesInput(req, row, type);
+  }
+
+  /* QR 즉시 장착: 기존 코일은 '다 씀(소진)'으로 자동 처리 → 완료 화면에서 남음/불량으로 바꿀 수 있음 */
+  async function changeDetach(req, row, type, user) {
+    const u = user || {};
+    await req('PATCH', `${T_ATTACH}?id=eq.${row.id}`, {
+      detach_type: type, status: type === 'consumed' ? 'consumed' : 'detached',
+      detach_user_id: u.id || null, detach_user_name: u.name || null, detach_user_dept: u.dept || null
+    });
+    await afterDetach(req, row, type, u);
+  }
+
+  /* QR 즉시 장착 [장착 취소]: 새 코일은 '잘못된 장착'으로 탈착, 자동 소진 처리한 기존 코일은 다시 장착중으로 */
+  async function undoQuickAttach(req, newRow, oldRows, user) {
+    if (newRow && newRow.id) await detach(req, newRow, 'wrong_attach', user, null);
+    for (const a of oldRows || []) {
+      await req('PATCH', `${T_ATTACH}?id=eq.${a.id}`, {
+        status: 'attached', detach_time: null, detach_type: null, detach_remain_kg: null,
+        detach_user_id: null, detach_user_name: null, detach_user_dept: null
+      });
+    }
   }
 
   /* 현장 QR 교체의 [기존 코일 불량] → MES 모니터링 [소재불량 등록]과 같은 점검기록(mes_check_log, category 'mat')
@@ -459,5 +484,5 @@
 
   g.MatQR = { esc, nowKST, parseCoilQr, codeToChar, listenScanner, openCamera, closeCamera,
     composeMachineName, machineNameOf, loadJob, inspect, attach, detach, jobHtml, feedback,
-    coilLotOf, queueMesInput, cancelMesInput, mesText, MES_LABEL, suggestMachines, findReceipt };
+    coilLotOf, queueMesInput, cancelMesInput, changeDetach, undoQuickAttach, mesText, MES_LABEL, suggestMachines, findReceipt };
 })(window);
