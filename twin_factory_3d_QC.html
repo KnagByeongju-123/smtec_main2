@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>검사기 트윈팩토리 v4.2 - 왼쪽 드래그 회전 · 길게 눌러 젖혀 닫기</title>
+<title>검사기 트윈팩토리 v4.1 - 회전 인덱스테이블 배출</title>
 <style>
 :root{--bg:#0c0f16;--card:#151a24;--border:#26304a;--txt:#e6ecf5;--sub:#8b97ad;
 --green:#22c55e;--red:#ef4444;--amber:#f59e0b;--accent:#38bdf8;--blue:#3b6fd4;--gray:#5b6678;}
@@ -54,13 +54,12 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
 .empty{text-align:center;color:var(--sub);padding:30px 20px;font-size:13px}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="win_gesture.js?v=1"></script>
 </head>
 <body>
 
 <div class="hdr">
   <div class="hdr-top">
-    <h1>🔎 검사기 트윈팩토리<span class="v">v4.2</span></h1>
+    <h1>🔎 검사기 트윈팩토리<span class="v">v4.1</span></h1>
     <div class="live"><span class="dot" id="dot"></span><span id="conn">연결 대기</span> · <span id="upd">-</span></div>
   </div>
   <div class="sum">
@@ -85,7 +84,7 @@ body{font-family:'Noto Sans KR',system-ui,sans-serif;background:var(--bg);color:
   <span class="lg"><span class="d" style="background:var(--red)"></span>미가동(10분 이상)</span>
   <span class="lg"><span class="d" style="background:var(--gray)"></span>대기/매핑없음</span>
 </div>
-<div class="hint">누르기=검사기 선택 · 끌기=회전 · 휠누름 끌기=이동 · 휠=확대축소 · 두손가락=핀치/이동 · 창은 길게 눌러 젖히면 닫힘</div>
+<div class="hint">좌클릭=검사기 선택 · 우클릭 드래그=회전 · 휠클릭 드래그=이동 · 휠=확대축소 · 두손가락=핀치/팬</div>
 
 <!-- 상세 모달 -->
 <div class="mo" id="modal" onclick="if(event.target===this)closeModal()">
@@ -541,22 +540,18 @@ function autoRotateToggle(){ autoRotate=!autoRotate; setRotBtn(); }
 function setRotBtn(){ var b=document.getElementById('rotBtn'); if(b)b.classList.toggle('on',autoRotate); }
 
 // ===== 자체 궤도 컨트롤 (CAD 정석) =====
-// 왼쪽 · 오른쪽 드래그 = 회전 / 휠누름(중간) 드래그 = 이동 / 휠스크롤 = 줌 / 왼쪽 짧게 누름 = 선택
+// 우클릭 드래그 = 회전 / 휠클릭(중간) 드래그 = 팬 / 휠스크롤 = 줌 / 좌클릭 = 선택
 function bindControls(cv){
-  var orbiting=false,panning=false,leftArm=false,lx=0,ly=0;
+  var orbiting=false,panning=false,lx=0,ly=0;
   var pinchD=0,pinchMode=false,touchMoved=0;
   var downX=0,downY=0,downT=0,downBtn=0;
   cv.addEventListener('mousedown',function(e){
     downX=e.clientX;downY=e.clientY;downT=Date.now();downBtn=e.button;lx=e.clientX;ly=e.clientY;
     if(e.button===2){orbiting=true;autoRotate=false;setRotBtn();e.preventDefault();}    // 우클릭=회전
     else if(e.button===1){panning=true;autoRotate=false;setRotBtn();e.preventDefault();} // 휠클릭=팬
-    else if(e.button===0)leftArm=true;                                                   // 좌클릭=끌면 회전, 짧게 누르면 선택(mouseup에서 판정)
+    // 좌클릭(0)은 선택용 → mouseup에서 판정
   });
   window.addEventListener('mousemove',function(e){
-    if(leftArm&&!orbiting){                                    // 왼쪽 버튼은 5px 넘게 끌어야 회전 (그 전엔 선택)
-      if(!(e.buttons&1))leftArm=false;
-      else if(Math.abs(e.clientX-downX)>=5||Math.abs(e.clientY-downY)>=5){orbiting=true;lx=e.clientX;ly=e.clientY;autoRotate=false;setRotBtn();}
-    }
     if(!orbiting&&!panning)return;
     var dx=e.clientX-lx,dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;
     if(orbiting)orbit(dx,dy);else pan(dx,dy);
@@ -565,7 +560,7 @@ function bindControls(cv){
     if(e.button===0&&downBtn===0&&Date.now()-downT<250&&Math.abs(e.clientX-downX)<5&&Math.abs(e.clientY-downY)<5){
       pick(e.clientX,e.clientY);
     }
-    orbiting=false;panning=false;leftArm=false;
+    orbiting=false;panning=false;
   });
   cv.addEventListener('contextmenu',function(e){e.preventDefault();}); // 우클릭 메뉴 차단(회전용)
   cv.addEventListener('wheel',function(e){e.preventDefault();autoRotate=false;setRotBtn();zoomBy(e.deltaY>0?1.1:0.9);},{passive:false});
@@ -596,8 +591,6 @@ function bindControls(cv){
     if(e.touches.length===0){orbiting=false;pinchMode=false;pinchD=0;}
   });
 }
-// v4.2: 창을 길게 눌러 젖히면 닫힘 · 위아래로 끌면 스크롤 (win_gesture.js)
-winGesture([{win:'#modal .ms',close:function(){closeModal()}}]);
 function touchDist(e){var dx=e.touches[0].clientX-e.touches[1].clientX,dy=e.touches[0].clientY-e.touches[1].clientY;return Math.hypot(dx,dy);}
 function orbit(dx,dy){
   camTheta+=dx*0.008; camPhi-=dy*0.008;
