@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>생산설비 일상점검 체크시트 v2.5</title>
+  <title>생산설비 일상점검 체크시트 v2.6</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap">
   <style>
     :root {
@@ -709,7 +709,7 @@
   <div class="card">
     <div class="card-title">📨 텔레그램 알림</div>
     <div class="fg"><label class="field-label">Bot Token</label>
-      <div style="padding:11px 12px;font-size:14px;background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;color:var(--text3);letter-spacing:2px;user-select:none;pointer-events:none">••••••••••:•••••••••••••••••••••</div>
+      <div style="padding:11px 12px;font-size:14px;background:var(--surface2);border:1.5px solid var(--border);border-radius:8px;color:var(--text3);letter-spacing:2px;user-select:none;pointer-events:none">🔒 서버에만 보관</div>
     </div>
     <div class="fg"><label class="field-label">알림 조건 및 수신자</label>
       <div id="tgRuleList"></div>
@@ -834,7 +834,6 @@ let _machineCache = [];
 function getSettings() { return JSON.parse(localStorage.getItem(LS_KEY) || '{}'); }
 function getSbUrl() { return getSettings().sb_url || ''; }
 function getSbKey() { return getSettings().sb_key || ''; }
-function getTgBot() { return getSettings().tg_bot || '8367539669:AAFzZeMULV8B4adNROtENsUc6wr0MvLpSi0'; }
 function getTgUsers() { try { return JSON.parse(getSettings().tg_users || '[]'); } catch(e) { return []; } }
 function isConfigured() { return !!(getSbUrl() && getSbKey()); }
 
@@ -898,27 +897,12 @@ async function sbSelect(table, filter, order, limit) {
   return await res.json();
 }
 
-// ===== common_code 텔레그램 fallback =====
-let _ccTgBot='',_ccTgUsers=[];
-
-function decodeTgToken(encoded){
-  const key='smtec';
-  const decoded=atob(encoded);
-  let result='';
-  for(let i=0;i<decoded.length;i++)result+=String.fromCharCode(decoded.charCodeAt(i)^key.charCodeAt(i%key.length));
-  return result;
-}
-
+// ===== 텔레그램 공용 수신자 (서버 common_code 'telegram') — 봇 토큰은 서버 중계(tg-relay)에만 있다 =====
+let _ccTgUsers=[];
 async function loadTgFromCommonCode(){
   try{
     const data=await sbSelect('common_code',{code_group:'eq.telegram'},'sort_order.asc',20);
-    if(data&&data.length){
-      data.forEach(r=>{
-        const v=String(r.code_value||'').trim();
-        if(r.sort_order===0)_ccTgBot=decodeTgToken(v);
-        else if(v)_ccTgUsers.push({name:r.note||'수신자'+r.sort_order,chat_id:v});
-      });
-    }
+    _ccTgUsers=(data||[]).filter(r=>r.sort_order!==0&&String(r.code_value||'').trim()).map(r=>({name:r.note||'수신자'+r.sort_order,chat_id:String(r.code_value).trim()}));
   }catch(e){}
 }
 
@@ -1315,16 +1299,15 @@ function resetForm() {
 }
 
 // ===== 텔레그램 알림 =====
+async function tgTargets() {
+  const u = getTgUsers();
+  if (u.length) return u;
+  if (!_ccTgUsers.length) await loadTgFromCommonCode();
+  return _ccTgUsers;
+}
 async function sendTelegram(data) {
-  let TG_BOT = getTgBot();
-  let TG_USERS = getTgUsers();
-
-  if (!TG_BOT || !TG_USERS.length) {
-    if (!_ccTgBot) await loadTgFromCommonCode();
-    if (!TG_BOT && _ccTgBot) TG_BOT = _ccTgBot;
-    if (!TG_USERS.length && _ccTgUsers.length) TG_USERS = _ccTgUsers;
-  }
-  if (!TG_BOT || !TG_USERS.length) return;
+  const TG_USERS = await tgTargets();
+  if (!TG_USERS.length) return;
 
   const labels = {
     chk_overload: '오버로드 프로텍트',
@@ -1344,7 +1327,7 @@ async function sendTelegram(data) {
 
   for (const u of TG_USERS) {
     try {
-      await fetch(`https://api.telegram.org/bot${TG_BOT}/sendMessage`, {
+      await fetch(`https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendMessage?p=P_machine_check`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: u.chat_id, text: msg })
@@ -2235,7 +2218,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     const defaults = {
       sb_url: 'https://omngtyewdaqpphnzeate.supabase.co',
       sb_key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tbmd0eWV3ZGFxcHBobnplYXRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4ODk4ODksImV4cCI6MjA5MDQ2NTg4OX0.Zxur3t02JHtOcXforCMSwO3i2mMaf5sViE0tXXUC0-s',
-      tg_bot: '',
       tg_users: '[]'
     };
     localStorage.setItem(LS_KEY, JSON.stringify(defaults));
@@ -2414,7 +2396,6 @@ async function testNtfyAll(){const rules=getNtfyRules();if(!rules.length){docume
 
 // ===== 텔레그램 조건별 발송 =====
 const TG_LS='P_TG_RULES';
-const HARDCODED_TG_BOT='8367539669:AAFzZeMULV8B4adNROtENsUc6wr0MvLpSi0';
 function getTgRules(){try{return JSON.parse(localStorage.getItem(TG_LS)||'[]')}catch(e){return[]}}
 function saveTgRules(rules){localStorage.setItem(TG_LS,JSON.stringify(rules))}
 function renderTgRules(){
@@ -2430,11 +2411,12 @@ function delTgRule(i){const r=getTgRules();r.splice(i,1);saveTgRules(r);renderTg
 async function sendTgByCondition(result,msg){
   const rules=getTgRules();if(!rules.length)return;const hasNg=result==='NG';
   const matched=rules.filter(r=>r.condition==='always'||(r.condition==='ng'&&hasNg));
-  for(const r of matched){try{await fetch('https://api.telegram.org/bot'+HARDCODED_TG_BOT+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:r.chat_id,text:msg})})}catch(e){}}}
+  for(const r of matched){try{await fetch('https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendMessage?p=P_machine_check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:r.chat_id,text:msg})})}catch(e){}}}
 async function testTelegram(){const st=document.getElementById('stgTgStatus');const rules=getTgRules();
+  (await tgTargets()).forEach(u=>{if(!rules.some(r=>String(r.chat_id)===String(u.chat_id)))rules.push({condition:'공용',...u})});
   if(!rules.length){st.textContent='❌ 수신자 없음';st.style.color='#ef4444';return}
-  let ok=0;for(const r of rules){try{const res=await fetch('https://api.telegram.org/bot'+HARDCODED_TG_BOT+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:r.chat_id,text:'📋 점검 알림 테스트\n수신자: '+r.name+' ('+r.condition+')\n시간: '+new Date().toLocaleString()})});const d=await res.json();if(d.ok)ok++}catch(e){}}
-  st.textContent=ok===rules.length?'✅ '+ok+'명 성공':'⚠️ '+ok+'/'+rules.length;st.style.color=ok===rules.length?'#22c55e':'#f59e0b'}
+  let ok=0,why='';for(const r of rules){try{const res=await fetch('https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendMessage?p=P_machine_check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:r.chat_id,text:'📋 점검 알림 테스트\n수신자: '+r.name+' ('+r.condition+')\n시간: '+new Date().toLocaleString()})});const d=await res.json();if(d.ok)ok++;else why=d.description}catch(e){why='서버 연결 실패'}}
+  st.textContent=ok===rules.length?'✅ '+ok+'명 성공':'⚠️ '+ok+'/'+rules.length+(why?' · '+why:'');st.style.color=ok===rules.length?'#22c55e':'#f59e0b'}
 
 // ===== 디스코드 조건별 발송 =====
 const DC_LS='P_DC_RULES';
