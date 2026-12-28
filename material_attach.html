@@ -1050,7 +1050,6 @@ async function loadAttachmentsFromServer() {
       }));
       saveToLocal();
       render();
-      loadMesStatus();
     }
   } catch (e) {
     console.warn('장착 정보 동기화 실패:', e);
@@ -1064,26 +1063,6 @@ function render() {
   renderAttached();
   renderDynamicFilters();
   renderAvailable();
-}
-
-/* PIMMES 원소재 투입 반영 상태 (mes_material_input) */
-let mesStatus = {};   // attachment_id → {status, error_msg}
-const MES_BADGE = { cancelled: ['⊘ PIMMES 취소', '#8b8fa3'], pending: ['⏳ PIMMES 대기', '#f59e0b'], processing: ['🔄 PIMMES 처리중', '#4f8cff'], synced: ['✅ PIMMES 반영', '#22c55e'], error: ['❌ PIMMES 오류', '#ef4444'], manual: ['✋ PIMMES 직접투입', '#ef4444'] };
-function mesBadge(id) {
-  const m = id && mesStatus[id];
-  if (!m) return '';
-  const [t, c] = MES_BADGE[m.status] || [m.status, '#8b8fa3'];
-  return `<div style="font-size:10px;font-weight:700;color:${c};margin-top:3px" title="${esc(m.error_msg || '')}">${t}</div>`;
-}
-async function loadMesStatus() {
-  const ids = state.attachments.map(a => a.server_id).filter(Boolean);
-  if (!ids.length) return;
-  try {
-    const rows = await sbReq('GET', `mes_material_input?select=attachment_id,status,error_msg&attachment_id=in.(${ids.join(',')})`);
-    mesStatus = {};
-    (rows || []).forEach(r => { mesStatus[r.attachment_id] = r; });
-    renderAttached();
-  } catch (e) { /* 테이블 미생성 등 — 표시만 생략 */ }
 }
 
 function renderAttached() {
@@ -1109,7 +1088,6 @@ function renderAttached() {
       <div class="right">
         <div class="heat-qty">${a.attach_qty_kg}kg</div>
         <div class="heat-status">장착중</div>
-        ${mesBadge(a.server_id)}
       </div>
     </div>
   `).join('');
@@ -1448,11 +1426,9 @@ async function confirmAttach(mat, warns, via, res) {
       }
       const ok = await doAttach(mat, via);
       if (ok) {
-        // PIMMES 원소재 투입 대기 저장 (사내 동기화 프로그램이 PIMMES 에 반영)
+        // PIMMES 원소재 투입 대기 (사내 동기화 프로그램용 기록 — 화면 안내는 하지 않음)
         const src = phoneLocked ? 'qr_phone' : KIOSK_MODE ? 'qr_kiosk' : (via === 'QR 스캔' ? 'qr_page' : 'touch');
-        const q = await MatQR.queueMesInput(sbReq, { mat, machineName: state.machineCode, attachRow: { id: ok.server_id, attach_time: ok.attach_time }, user: { name: currentUser.user_name }, source: src });
-        if (q.status !== 'pending') showToast('⚠️ ' + MatQR.mesText(q), 'error');
-        loadMesStatus();
+        await MatQR.queueMesInput(sbReq, { mat, machineName: state.machineCode, attachRow: { id: ok.server_id, attach_time: ok.attach_time }, user: { name: currentUser.user_name }, source: src });
       }
       if (detachType) await loadAttachmentsFromServer();
       if (ok && phoneLocked) { saveBind(KIOSK_MC || (readBind() || {}).mc, state.machineCode); showToast('✅ 장착 완료 — 다음 코일은 라벨 QR만 찍으세요', 'success'); }
@@ -1497,7 +1473,6 @@ async function quickAttach(mat, warns, res) {
   try {
     const src = phoneLocked ? 'qr_phone' : KIOSK_MODE ? 'qr_kiosk' : 'qr_page';
     await MatQR.queueMesInput(sbReq, { mat, machineName: state.machineCode, attachRow: { id: ok.server_id, attach_time: ok.attach_time }, user: { name: currentUser.user_name }, source: src });
-    loadMesStatus();
   } catch (e) { console.warn('[투입 대기 저장 실패]', e); }
   if (onThis.length) await loadAttachmentsFromServer();
   if (phoneLocked) saveBind(KIOSK_MC || (readBind() || {}).mc, state.machineCode);
@@ -1526,7 +1501,7 @@ function showQuickDone(mat, ok, onThis, warns, u) {
     try { await MatQR.undoQuickAttach(sbReq, { id: ok.server_id, heat_no: mat.heat_no, attach_time: ok.attach_time }, onThis, u); }
     catch (e) { showAlert('장착 취소 실패', e.message); return; }
     state.attachments = state.attachments.filter(a => a !== ok);
-    saveToLocal(); await loadAttachmentsFromServer(); loadMesStatus();
+    saveToLocal(); await loadAttachmentsFromServer();
     showToast('장착을 취소했습니다', 'success');
   };
   const acts = () => {
