@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>MES 가동설비 모니터링 v7.22</title>
+<title>MES 가동설비 모니터링 v7.23</title>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -208,6 +208,8 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--txt)
 .prod-save-btn.saved{background:linear-gradient(135deg,#475569,#334155);color:#cbd5e1}
 .prod-empty{text-align:center;color:var(--sub);font-size:11px;padding:10px 0}
 
+/* v7.23 걸린 소재 규격 */
+.mt .c-mat{width:112px;text-align:left;font-weight:600;overflow:hidden;text-overflow:ellipsis}
 /* 작업자 수정 */
 .mt .wk-ed{cursor:pointer;text-decoration:underline dotted #64748b;text-underline-offset:3px}
 .mt .wk-ed:hover{color:var(--accent)}.wk-fx{color:#4ade80;font-size:9px;margin-left:2px}
@@ -417,7 +419,7 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--txt)
 </style>
 </head>
 <body>
-<div class="hdr"><div><h1>🏭 MES 가동설비 모니터링 v7.22</h1><div class="sub"><span id="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:4px;vertical-align:middle"></span><span id="lastUpdate">-</span> │ <span id="countdown">5분 갱신</span></div></div></div>
+<div class="hdr"><div><h1>🏭 MES 가동설비 모니터링 v7.23</h1><div class="sub"><span id="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:4px;vertical-align:middle"></span><span id="lastUpdate">-</span> │ <span id="countdown">5분 갱신</span></div></div></div>
 <div class="tabs"><div class="tab active" data-tab="monitor" onclick="switchTab('monitor')">📊 모니터링</div><div class="tab" data-tab="settings" onclick="switchTab('settings')">📋 이력/설정</div></div>
 <div class="panel active" id="panel-monitor">
   <div class="stats"><div class="st"><div class="st-label">전체</div><div class="st-val" id="sTotal">-</div></div><div class="st run"><div class="st-label">가동</div><div class="st-val" id="sRun">-</div></div><div class="st stop"><div class="st-label">비가동</div><div class="st-val" id="sStop">-</div></div><div class="st warn"><div class="st-label">⏰30분이내</div><div class="st-val" id="sSoon">-</div></div><div class="st ng"><div class="st-label">NG</div><div class="st-val" id="sNg">-</div></div></div>
@@ -1079,7 +1081,7 @@ async function loadMonitor(){
     }
     monFail=0;
     setDot(true);
-    await wkLoad();
+    await Promise.all([wkLoad(),matLoad()]);
     cachedData=data;
     renderMonitor(data);
     checkAlerts(data);
@@ -1302,7 +1304,7 @@ function renderMonitor(data){
     var hdr='<div class="cg-hdr"><h2>🏢 '+cust+'</h2><div class="cg-stats"><span>'+rows.length+'대</span><span class="gr">가동'+gRun+'</span><span class="rd">비가동'+(rows.length-gRun)+'</span><span>생산'+fmt(gA)+'</span>';
     if(gNg>0)hdr+='<span style="color:var(--orange)">NG'+fmt(gNg)+'</span>';
     hdr+='</div></div>';
-    var tbl='<div style="overflow-x:auto"><table class="mt"><thead><tr><th class="c-nm">설비명</th><th class="c-st">상태</th><th class="c-mold">금형</th><th class="c-item">품번</th><th class="c-pname">품명</th><th class="c-num">가능</th><th class="c-num">실적</th><th class="c-prog">달성</th><th class="c-num">잔량</th><th class="c-rem">잔여</th><th class="c-lot">로트</th><th class="c-coil">코일kg</th><th class="c-unit">소요g</th><th class="c-ct">CT</th><th class="c-ng">NG</th><th class="c-insp">검사</th><th class="c-wk">작업자</th></tr></thead><tbody id="tb_'+cust.replace(/[^\w]/g,'_')+'"></tbody></table></div>';
+    var tbl='<div style="overflow-x:auto"><table class="mt"><thead><tr><th class="c-nm">설비명</th><th class="c-st">상태</th><th class="c-mold">금형</th><th class="c-item">품번</th><th class="c-pname">품명</th><th class="c-num">가능</th><th class="c-num">실적</th><th class="c-prog">달성</th><th class="c-num">잔량</th><th class="c-rem">잔여</th><th class="c-mat">소재</th><th class="c-lot">로트</th><th class="c-coil">코일kg</th><th class="c-unit">소요g</th><th class="c-ct">CT</th><th class="c-ng">NG</th><th class="c-insp">검사</th><th class="c-wk">작업자</th></tr></thead><tbody id="tb_'+cust.replace(/[^\w]/g,'_')+'"></tbody></table></div>';
     cg.innerHTML=hdr+tbl;
     ga.appendChild(cg);
     var tb=cg.querySelector('tbody');
@@ -1315,7 +1317,7 @@ function renderMonitor(data){
       var rm=remStr(d.remaining_minutes);
       var tr=document.createElement('tr');
       if(!isR)tr.className='dim';
-      tr.innerHTML='<td class="c-nm">'+parsePressLabel(d)+'</td><td class="c-st">'+st+'</td><td class="c-mold">'+(d.current_mold||'-')+'</td><td class="c-item">'+(d._staleWo?'<span style="color:var(--sub);font-weight:400;font-size:11px" title="MES 에 '+d._staleWo.date+' 작업지시('+d._staleWo.wo+' · '+d._staleWo.item+' · 금형 '+d._staleWo.mold+')가 남아 있음 — 60일 넘게 타발 기록이 없어 숨김">작업지시 없음</span>':(d.current_item_code||'-'))+rlotHtml(d)+'</td><td class="c-pname">'+(d.item_name||'-')+'</td><td class="c-num">'+fmt(d.target_qty)+'</td><td class="c-num">'+fmt(d.actual_qty)+qtyMark(d)+'</td><td class="c-prog">'+prog+'</td><td class="c-num">'+fmt(d.remaining_qty)+'</td><td class="c-rem"><span class="'+rm.c+'">'+rm.t+'</span></td><td class="c-lot" style="color:var(--sub)">'+lotCell(d)+'</td><td class="c-coil" style="color:var(--accent)">'+(d.coil_weight>0?d.coil_weight.toFixed(0):'-')+'</td><td class="c-unit" style="color:var(--sub)">'+(d.unit_per_qty>0?d.unit_per_qty.toFixed(1):'-')+'</td><td class="c-ct">'+(d.actual_ct>0?d.actual_ct.toFixed(1):'-')+'/'+(d.target_ct>0?d.target_ct.toFixed(1):'-')+'</td><td class="c-ng">'+(d.ng_qty>0?'<span style="color:var(--red);font-weight:600">'+d.ng_qty+'</span>':'0')+'</td><td class="c-insp">'+inspH(d.inspect_top)+inspH(d.inspect_mid)+inspH(d.inspect_bottom)+'</td><td class="c-wk wk-ed" title="눌러서 작업자 수정">'+wkCell(d)+'</td>';
+      tr.innerHTML='<td class="c-nm">'+parsePressLabel(d)+'</td><td class="c-st">'+st+'</td><td class="c-mold">'+(d.current_mold||'-')+'</td><td class="c-item">'+(d._staleWo?'<span style="color:var(--sub);font-weight:400;font-size:11px" title="MES 에 '+d._staleWo.date+' 작업지시('+d._staleWo.wo+' · '+d._staleWo.item+' · 금형 '+d._staleWo.mold+')가 남아 있음 — 60일 넘게 타발 기록이 없어 숨김">작업지시 없음</span>':(d.current_item_code||'-'))+rlotHtml(d)+'</td><td class="c-pname">'+(d.item_name||'-')+'</td><td class="c-num">'+fmt(d.target_qty)+'</td><td class="c-num">'+fmt(d.actual_qty)+qtyMark(d)+'</td><td class="c-prog">'+prog+'</td><td class="c-num">'+fmt(d.remaining_qty)+'</td><td class="c-rem"><span class="'+rm.c+'">'+rm.t+'</span></td><td class="c-mat">'+matCell(d)+'</td><td class="c-lot" style="color:var(--sub)">'+lotCell(d)+'</td><td class="c-coil" style="color:var(--accent)">'+(d.coil_weight>0?d.coil_weight.toFixed(0):'-')+'</td><td class="c-unit" style="color:var(--sub)">'+(d.unit_per_qty>0?d.unit_per_qty.toFixed(1):'-')+'</td><td class="c-ct">'+(d.actual_ct>0?d.actual_ct.toFixed(1):'-')+'/'+(d.target_ct>0?d.target_ct.toFixed(1):'-')+'</td><td class="c-ng">'+(d.ng_qty>0?'<span style="color:var(--red);font-weight:600">'+d.ng_qty+'</span>':'0')+'</td><td class="c-insp">'+inspH(d.inspect_top)+inspH(d.inspect_mid)+inspH(d.inspect_bottom)+'</td><td class="c-wk wk-ed" title="눌러서 작업자 수정">'+wkCell(d)+'</td>';
       (function(row){tr.onclick=function(){openChkModal(row)};var wc=tr.querySelector('.wk-ed');if(wc)wc.onclick=function(e){e.stopPropagation();wkOpen(row)}})(d);
       tb.appendChild(tr);
     });
@@ -1325,6 +1327,20 @@ function renderMonitor(data){
 // ========= 작업자 수정 (작업지시 단위, MES 원본은 바뀌지 않음) =========
 var wkFix={},wkNames=null,wkCur=null,wkSel='';
 async function wkRpc(fn,b){var r=await fetch(SB_URL+'/rest/v1/rpc/'+fn,{method:'POST',headers:sbH,body:JSON.stringify(b||{})});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}
+// ========= v7.23 걸린 소재 규격 (machine_material_now: 로트 → 실제 코일 규격) =========
+var matNow={};
+async function matLoad(){
+  try{var a=await wkRpc('machine_material_now'),m={};(a||[]).forEach(function(x){m[x.machine_code]=x});matNow=m}catch(e){}
+}
+var MAT_BASIS={'사용':'이 설비 사용실적','투입':'이 설비 투입 재고','입고':'입고 기록','추정':'추정: 같은 로트번호가 여러 규격으로 입고되어 품번에 맞는 규격을 표시'};
+function matText(c){var m=/^(.+?)_+([\d.]+)X([\d.]+)$/i.exec(c||'');return m?m[1]+' '+m[2]+'×'+m[3]:(c||'')}
+function matCell(d){
+  var x=matNow[d.machine_code];
+  if(!d.lot_no||d.lot_no==='*'||d.lot_source==='link_mismatch'||d.lot_source==='link_pending'||!x||x.lot_no!==d.lot_no)return'<span style="color:var(--sub)">-</span>';
+  if(!x.raw_item)return'<span style="color:#fbbf24" title="'+_eh(x.cands?'같은 로트의 입고 규격: '+x.cands.replace(/_/g,' '):'입고 기록에 없는 로트')+'">확인필요</span>';
+  var t=matText(x.raw_item);
+  return'<span title="'+_eh(t+' · 근거: '+(MAT_BASIS[x.basis]||x.basis))+'"'+(x.basis==='추정'?' style="color:#fbbf24"':'')+'>'+_eh(t)+(x.basis==='추정'?' ?':'')+'</span>';
+}
 async function wkLoad(){
   try{var a=await wkRpc('worker_fix_list'),m={};(a||[]).forEach(function(x){m[x.machine_code]=x});wkFix=m}catch(e){}
 }
