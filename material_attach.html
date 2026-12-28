@@ -3,7 +3,7 @@
 <head>
 <script src="audit.js?v=7"></script>
 <script src="material_spec.js?v=10"></script>
-<script src="material_qr.js?v=10"></script>
+<script src="material_qr.js?v=11"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>소재 장착 관리 v2.4</title>
@@ -841,8 +841,22 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   // 휴대폰 기본 카메라로 라벨 QR을 찍어 이 화면이 열린 경우(?cert=) 바로 장착 확인
   //   호기 QR 고정이 없으면 코일 QR 로 호기를 찾는다 (PIMMES 소재로트 → 작업 규격 → 직접 선택)
-  if (URL_PARAMS.get('cert')) onScanText(location.href);
+  if (URL_PARAMS.get('cert')) {
+    const scanned = location.href;
+    await waitLogin();        // 로그인 전에 '게스트'로 장착되지 않도록 PIN 입력이 끝날 때까지 기다린다
+    // 주소에서 코일 정보를 지운다 — 나중에 이 탭을 새로고침하거나 다시 열어도 또 장착되지 않도록
+    const u = new URL(scanned); u.searchParams.delete('cert'); u.searchParams.delete('c');
+    try { history.replaceState(null, '', u.href); } catch (e) {}
+    onScanText(scanned);
+  }
 });
+
+/* 로그인 창(audit.js #tj-login)이 떠 있으면 닫힐 때까지 기다린 뒤 사용자 정보를 다시 읽는다 */
+async function waitLogin() {
+  if (!document.getElementById('tj-login')) return;
+  while (document.getElementById('tj-login')) await new Promise(r => setTimeout(r, 300));
+  loadCurrentUser();
+}
 
 function updateClock() {
   const now = new Date();
@@ -1350,6 +1364,7 @@ async function pickMachineForCoil(q) {
   });
 }
 
+let lastDone = { text: '', t: 0 };
 async function onScanText(text) {
   const q = MatQR.parseCoilQr(text);
   if (!q) { MatQR.feedback(false); showAlert('인식 불가', 'IQC 합격 라벨의 QR이 아닙니다.\n품질팀에서 출력한 [IQC 합격] 라벨을 찍어 주세요.'); return; }
@@ -1360,6 +1375,7 @@ async function onScanText(text) {
     document.getElementById('kioskLock').className = 'kiosk-lock';
   }
   if (scanBusy) return;
+  if (text === lastDone.text && Date.now() - lastDone.t < 5000) return;   // 방금 장착한 라벨이 연달아 읽힌 것
   scanBusy = true;
   machinePickReason = '';
   try {
@@ -1371,9 +1387,12 @@ async function onScanText(text) {
     if (res.block) { MatQR.feedback(false); showAlert(res.block.title, res.block.msg); return; }
     const warns = res.warns.map(esc);
     MatQR.feedback(res.chk.status !== 'mismatch');
-    // 규격 불일치(오투입 의심)만 확인창 — 그 외에는 찍는 즉시 장착
-    if (res.chk.status === 'mismatch') await confirmAttach(res.mat, warns, 'QR 스캔', res);
-    else await quickAttach(res.mat, warns, res);
+    // 규격 불일치(오투입 의심)·이미 쓴 코일·다른 호기에 걸린 코일만 확인창 — 그 외에는 찍는 즉시 장착
+    if (res.chk.status === 'mismatch' || res.hold) await confirmAttach(res.mat, warns, 'QR 스캔', res);
+    else {
+      if (res.chk.status !== 'ok') warns.push('작업 규격을 확인할 수 없어 규격 대조 없이 장착했습니다. 작업지시서의 소재 규격과 맞는지 확인하세요.');
+      if (await quickAttach(res.mat, warns, res)) lastDone = { text, t: Date.now() };
+    }
   } catch (e) {
     console.error('[QR 장착]', e);
     MatQR.feedback(false);
@@ -1465,6 +1484,8 @@ async function quickAttach(mat, warns, res) {
   if (!ok) {
     // 새 코일 저장 실패 → 기존 코일 원상복구
     if (onThis.length) { try { await MatQR.undoQuickAttach(sbReq, null, onThis, u); } catch (e) { console.warn(e); } }
+    state.attachments = state.attachments.filter(a => a.server_id || a.heat_no !== mat.heat_no);   // 저장 안 된 임시 기록 제거
+    saveToLocal(); render();
     await loadAttachmentsFromServer();
     showAlert('장착 저장 실패', '서버에 장착 기록을 저장하지 못했습니다.\n다시 찍어 주세요.');
     return;
@@ -1477,6 +1498,7 @@ async function quickAttach(mat, warns, res) {
   if (onThis.length) await loadAttachmentsFromServer();
   if (phoneLocked) saveBind(KIOSK_MC || (readBind() || {}).mc, state.machineCode);
   showQuickDone(mat, ok, onThis, warns, u);
+  return true;
 }
 
 function showQuickDone(mat, ok, onThis, warns, u) {
@@ -1518,9 +1540,9 @@ function showQuickDone(mat, ok, onThis, warns, u) {
     clearInterval(kioskReturnTimer);
     openCf('📷 QR 장착 완료', body(null), acts());
   }
-  if (KIOSK_MODE && !onThis.length) {
-    // 키오스크: 교체가 아니면 5초 뒤 키오스크로 자동 복귀
-    let n = 5;
+  if (KIOSK_MODE) {
+    // 키오스크: 5초(교체면 30초) 뒤 키오스크로 자동 복귀
+    let n = onThis.length ? 30 : 5;
     openCf('📷 QR 장착 완료', body(n), acts().map(x => x.fn === goBack ? x : { ...x, fn: async () => { clearInterval(kioskReturnTimer); if (x.fn) await x.fn(); } }));
     clearInterval(kioskReturnTimer);
     kioskReturnTimer = setInterval(() => {

@@ -283,10 +283,10 @@
     const enc = encodeURIComponent;
     const heats = [...new Set([c.heat_no, coilHeat].filter(Boolean))].map(h => '"' + h.replace(/"/g, '') + '"').join(',');
     const [ex, hist, onThis] = await Promise.all([
-      req('GET', `${T_EXCLUDED}?select=heat_no,reason&is_active=eq.true&heat_no=in.(${enc(heats)})`).catch(() => []),
-      req('GET', `${T_ATTACH}?select=id,machine_code,status&cert_id=eq.${c.id}`).catch(() => []),
-      req('GET', `${T_ATTACH}?select=*&status=eq.attached&machine_code=eq.${enc(machineName)}&order=attach_time.desc`).catch(() => [])
-    ]);
+      req('GET', `${T_EXCLUDED}?select=heat_no,reason&is_active=eq.true&heat_no=in.(${enc(heats)})`),
+      req('GET', `${T_ATTACH}?select=id,cert_id,machine_code,status,heat_no&cert_id=eq.${c.id}`),
+      req('GET', `${T_ATTACH}?select=*&status=eq.attached&machine_code=eq.${enc(machineName)}&order=attach_time.desc`)
+    ]);   // 조회 실패를 '이상 없음'으로 보지 않도록 여기서 오류로 멈춘다 (찍는 즉시 장착되므로)
     if (ex && ex.length) return { block: { title: '장착 불가 — 사용금지 HEAT', msg: `HEAT ${ex[0].heat_no || heat}\n사유: ${ex[0].reason || '-'}\n\n블랙리스트에 등록된 소재입니다. 품질팀에 연락하세요.` } };
 
     const coilTxt = coil ? ` (코일 ${coil}/${coilCount})` : '';
@@ -297,11 +297,16 @@
     const otherMc = [...new Set((hist || []).filter(h => h.status === 'attached' && h.machine_code !== machineName).map(h => h.machine_code))];
     const usedUp = (hist || []).filter(h => h.status === 'consumed').length;
     const warns = [];
+    let hold = false;   // true = 즉시 장착하지 않고 확인창을 거친다 (이미 쓴 코일 · 다른 호기에 걸린 코일)
     if (coilCount <= 1) {
       if (otherMc.length) return { block: { title: '장착 불가 — 다른 호기에 장착중', msg: `HEAT ${heat}\n현재 ${otherMc.join(', ')}에 장착되어 있습니다.\n\n먼저 그 호기에서 탈착 처리하세요.` } };
-      if (usedUp) return { block: { title: '장착 불가 — 소진 처리된 코일', msg: `HEAT ${heat}\n이미 소진 처리된 코일입니다.\n잘못 처리된 경우 품질팀에 연락하세요.` } };
+      if (usedUp) { hold = true; warns.push('이미 다 쓴 것(소진)으로 처리된 코일입니다. 남은 코일을 다시 거는 것이 맞는지 확인하세요.'); }
     } else {
-      if (otherMc.length) warns.push(`같은 입고LOT 코일이 ${otherMc.join(', ')}에 장착중입니다. 라벨의 코일 번호가 다른지 확인하세요.`);
+      const same = (hist || []).filter(sameCoil);
+      const sameOther = [...new Set(same.filter(h => h.status === 'attached' && h.machine_code !== machineName).map(h => h.machine_code))];
+      if (sameOther.length) { hold = true; warns.push(`이 코일은 ${sameOther.join(', ')}에 장착중으로 되어 있습니다. 라벨을 확인하세요.`); }
+      else if (same.some(h => h.status === 'consumed')) { hold = true; warns.push('이미 다 쓴 것(소진)으로 처리된 코일입니다. 남은 코일을 다시 거는 것이 맞는지 확인하세요.'); }
+      else if (otherMc.length) warns.push(`같은 입고LOT 코일이 ${otherMc.join(', ')}에 장착중입니다. 라벨의 코일 번호가 다른지 확인하세요.`);
       if (usedUp >= coilCount) warns.push(`이 입고LOT은 코일 ${coilCount}개 중 ${usedUp}건이 이미 소진 처리되었습니다.`);
     }
 
@@ -315,7 +320,7 @@
     };
     let job = null, chk = { status: 'unknown', diffs: [], spec: null };
     try { job = await loadJob(req, machineName); chk = MatSpec.checkSpec(mat, job); } catch (e) { console.warn('작업 규격 조회 실패:', e); }
-    return { mat, warns, onThis: onThis || [], job, chk };
+    return { mat, warns, onThis: onThis || [], job, chk, hold };
   }
 
   /* 장착 기록 → 생성된 행 */
@@ -358,15 +363,21 @@
   /* QR 즉시 장착: 기존 코일은 '다 씀(소진)'으로 자동 처리 → 완료 화면에서 남음/불량으로 바꿀 수 있음 */
   async function changeDetach(req, row, type, user) {
     const u = user || {};
-    await req('PATCH', `${T_ATTACH}?id=eq.${row.id}`, {
+    const done = await req('PATCH', `${T_ATTACH}?id=eq.${row.id}&status=neq.attached`, {
       detach_type: type, status: type === 'consumed' ? 'consumed' : 'detached',
       detach_user_id: u.id || null, detach_user_name: u.name || null, detach_user_dept: u.dept || null
     });
+    if (Array.isArray(done) && !done.length) throw new Error('기존 코일이 이미 다시 장착되어 바꿀 수 없습니다.');
     await afterDetach(req, row, type, u);
   }
 
   /* QR 즉시 장착 [장착 취소]: 새 코일은 '잘못된 장착'으로 탈착, 자동 소진 처리한 기존 코일은 다시 장착중으로 */
   async function undoQuickAttach(req, newRow, oldRows, user) {
+    if (newRow && newRow.id) {
+      // 완료 화면을 열어 둔 사이 다른 코일로 바뀌었으면 되돌리지 않는다 (한 호기에 두 코일이 걸리는 것 방지)
+      const now = await req('GET', `${T_ATTACH}?select=id,status&id=eq.${newRow.id}`);
+      if (!now || !now[0] || now[0].status !== 'attached') throw new Error('이미 다른 코일로 교체되었거나 탈착된 상태라 취소할 수 없습니다.');
+    }
     if (newRow && newRow.id) await detach(req, newRow, 'wrong_attach', user, null);
     for (const a of oldRows || []) {
       await req('PATCH', `${T_ATTACH}?id=eq.${a.id}`, {

@@ -7,7 +7,7 @@
 <title>공정생산실행 키오스크 v0.5</title>
 <script src="supabase_config.js"></script>
 <script src="material_spec.js?v=10"></script>
-<script src="material_qr.js?v=10"></script>
+<script src="material_qr.js?v=11"></script>
 <style>
 :root{--bg:#000;--panel:#0b0b0b;--line:#2a2a2a;--yel:#ffe600;--grn:#2bff2b;--red:#ff2b2b;--wht:#fff;--sky:#9cc3ff;--btn:#e9ecf1;--btnTx:#1b1f2a}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -394,10 +394,12 @@ function kqErr(title, msg) {
   kq('⛔ ' + title, `<div class="kerr">${MatQR.esc(msg)}</div>`, [{ t: '확인', cls: 'pri' }]);
 }
 
+let lastDone = { text: '', t: 0 };
 async function onKioskScan(text) {
   const q = MatQR.parseCoilQr(text);
   if (!q) { kqErr('인식 불가', 'IQC 합격 라벨의 QR이 아닙니다.\n품질팀에서 출력한 [IQC 합격] 라벨을 찍어 주세요.'); return; }
   if (kqBusy || !cur) return;
+  if (text === lastDone.text && Date.now() - lastDone.t < 5000) return;   // 방금 장착한 라벨이 연달아 읽힌 것
   kqBusy = true;
   kq('📷 코일 확인 중', '<div class="kload">IQC 판정 · 규격 · 장착 이력 확인 중…</div>', []);
   try {
@@ -405,9 +407,9 @@ async function onKioskScan(text) {
     if (!mname) { kqErr('호기 확인 불가', `${cur.machine_name} 에 맞는 호기 마스터가 없습니다.\n마스터관리 > 설비에서 등록하세요.`); return; }
     const res = await MatQR.inspect(kioskReq, q.certId, q.coil, mname);
     if (res.block) { kqErr(res.block.title, res.block.msg); return; }
-    // 규격 불일치(오투입 의심)만 확인창 — 그 외에는 찍는 즉시 장착
-    if (res.chk.status === 'mismatch') showKioskConfirm(res, mname);
-    else await kioskQuickAttach(res, mname);
+    // 규격 불일치(오투입 의심)·이미 쓴 코일·다른 호기에 걸린 코일만 확인창 — 그 외에는 찍는 즉시 장착
+    if (res.chk.status === 'mismatch' || res.hold) showKioskConfirm(res, mname);
+    else if (await kioskQuickAttach(res, mname)) lastDone = { text, t: Date.now() };
   } catch (e) {
     console.error('[키오스크 QR 장착]', e);
     kqErr('조회 실패', '서버 조회에 실패했습니다.\n' + e.message);
@@ -452,7 +454,8 @@ function showKioskConfirm(res, mname) {
 
 /* QR 즉시 장착 — 기존 코일은 '다 씀(소진)' 자동 처리, 완료 화면에서 남음/불량/장착 취소로 변경 */
 async function kioskQuickAttach(res, mname) {
-  const { mat, warns } = res, onThis = res.onThis || [];
+  const { mat } = res, onThis = res.onThis || [];
+  const warns = (res.warns || []).concat(res.chk.status !== 'ok' ? ['작업 규격을 확인할 수 없어 규격 대조 없이 장착했습니다. 작업지시서의 소재 규격과 맞는지 확인하세요.'] : []);
   const user = kioskUser(), E = MatQR.esc;
   kq('장착 처리 중', '<div class="kload">저장 중…</div>', []);
   let row = null;
@@ -502,15 +505,15 @@ async function kioskQuickAttach(res, mname) {
     clearInterval(kqTimer);
     kq('📷 QR 장착 완료', body(n), acts().map((x) => ({ ...x, fn: async () => { clearInterval(kqTimer); if (x.fn) await x.fn(); } })));
   }
-  // 교체가 아니면 5초 뒤 자동으로 닫힘 · 교체면 기존 코일 처리를 확인하도록 열어 둠
-  if (onThis.length) { show(null); return; }
-  let n = 5;
+  // 5초(교체·주의사항이 있으면 30초) 뒤 자동으로 닫힘
+  let n = onThis.length || warns.length ? 30 : 5;
   show(n);
   kqTimer = setInterval(() => {
     n -= 1;
     if (n <= 0) { clearInterval(kqTimer); $('kq').classList.remove('show'); return; }
     $('kqB').innerHTML = body(n);
   }, 1000);
+  return true;
 }
 
 async function doKioskAttach(mat, mname, onThis, detachType) {
