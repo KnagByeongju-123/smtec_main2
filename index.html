@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ESG Smart Factory v6.4</title>
+<title>ESG Smart Factory v6.5</title>
 <meta name="theme-color" content="#0f172a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -28,6 +28,21 @@ body{font-family:'Noto Sans KR',sans-serif;background:#0f1117;color:#e8eaf0;min-
 .logout-btn{background:rgba(239,68,68,.15);border:1px solid rgba(239,68,68,.3);color:#ef4444;padding:5px 11px;border-radius:8px;font-size:11px;cursor:pointer;font-weight:700;font-family:inherit}
 .logout-btn:active{transform:scale(.95)}
 .cat-list{padding:12px 16px}
+/* 메뉴 검색 (모바일) */
+.m-search{padding:12px 16px 0}
+.m-search-box{position:relative}
+.m-search-box .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:15px;pointer-events:none}
+.m-search-box input{width:100%;height:46px;padding:0 46px 0 42px;border-radius:12px;border:1px solid #2a2e3d;background:#1a1d27;color:#e8eaf0;font:inherit;font-size:16px;outline:0;-webkit-appearance:none;appearance:none}
+.m-search-box input:focus{border-color:#e2b04a}
+.m-search-box input::placeholder{color:#8b8fa3}
+.m-search-box input::-webkit-search-cancel-button{display:none}
+.m-search-clear{display:none;position:absolute;right:2px;top:2px;width:42px;height:42px;border:0;background:none;color:#8b8fa3;font-size:16px;cursor:pointer}
+.m-search-res{display:none;margin-top:10px;border:1px solid #2a2e3d;border-radius:14px;background:#1a1d27;padding:6px 8px}
+.m-search-res .sub-path{font-size:12px;color:#8b8fa3;margin-top:2px}
+.m-search-res .locked{opacity:.5}
+.m-search-empty{padding:22px 12px;text-align:center;font-size:14px;color:#8b8fa3}
+body.m-searching .m-search-clear,body.m-searching .m-search-res{display:block}
+body.m-searching .cat-list,body.edit-mode .m-search{display:none}
 .cat{border-radius:14px;margin-bottom:8px;overflow:hidden;border:1px solid #2a2e3d;background:#1a1d27;transition:border-color .3s,background .4s,box-shadow .4s,transform .15s}
 
 /* 편집 모드 */
@@ -109,7 +124,7 @@ body.edit-mode .cat-single{cursor:grab;text-decoration:none}
 html,body{height:100%}
 body{font-family:Pretendard,'Noto Sans KR',-apple-system,"Malgun Gothic",sans-serif;font-size:13px;background:var(--paper);color:var(--ink);overflow:hidden;padding-bottom:0}
 body.locked{overflow:hidden}
-.hdr,.cat-list,.footer,.guest-banner,.edit-bar,#toast.mobile-only{display:none!important}
+.hdr,.m-search,.cat-list,.footer,.guest-banner,.edit-bar,#toast.mobile-only{display:none!important}
 .toast{bottom:40px;background:rgba(28,36,48,.92)}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#c2c9d4;border-radius:4px}
 .pc-side::-webkit-scrollbar-thumb{background:#4a5568}
@@ -425,8 +440,18 @@ body.locked{overflow:hidden}
   </div>
 </div>
 
+<!-- 메뉴 검색 (모바일 · PC는 상단바 검색 사용) -->
+<div class="m-search">
+  <div class="m-search-box">
+    <span class="ico">🔍</span>
+    <input type="search" id="mMenuSearch" placeholder="메뉴 검색 (예: 불량, 금형, 출하)" aria-label="메뉴 검색" autocomplete="off" enterkeyhint="search">
+    <button type="button" class="m-search-clear" id="mSearchClear" aria-label="검색어 지우기">✕</button>
+  </div>
+  <div class="m-search-res" id="mSearchRes"></div>
+</div>
+
 <div class="cat-list" id="catList"></div>
-<div class="footer">ESG Smart Factory v6.4</div>
+<div class="footer">ESG Smart Factory v6.5</div>
 
 <canvas id="analysisCv" style="display:none"></canvas>
 <div class="toast" id="toast"></div>
@@ -883,6 +908,38 @@ function renderCats(){
   });
 }
 function toggleCat(h){const cat=h.closest('.cat'),p=cat.querySelector('.cat-panel'),o=cat.classList.contains('open');document.querySelectorAll('.cat.open').forEach(x=>{if(x!==cat){x.classList.remove('open');x.querySelector('.cat-panel').style.maxHeight='0'}});if(o){cat.classList.remove('open');p.style.maxHeight='0'}else{cat.classList.add('open');p.style.maxHeight=p.scrollHeight+'px';setTimeout(()=>cat.scrollIntoView({block:'nearest',behavior:'smooth'}),100)}}
+
+/* ============= 메뉴 검색 (모바일) ============= */
+(function(){
+  const inp=document.getElementById('mMenuSearch'),res=document.getElementById('mSearchRes');
+  // 띄어쓰기·가운뎃점 무시 (예: '초중종물' → '초·중·종물')
+  const norm=t=>(t||'').toLowerCase().replace(/[\s·]/g,'');
+  function search(){
+    const q=norm(inp.value);
+    document.body.classList.toggle('m-searching',!!inp.value);
+    res.innerHTML='';
+    if(!q){res.innerHTML='<div class="m-search-empty">검색어를 입력하세요</div>';return}
+    // 메뉴명 일치 → 분류명 일치 → 설명 일치 순
+    const rank=m=>norm(m.label).includes(q)?0:norm(m.group).includes(q)?1:norm(m.desc).includes(q)?2:-1;
+    const hits=pcFlat.filter(m=>m.id!=='home').map(m=>({m,k:rank(m)})).filter(x=>x.k>=0).sort((a,b)=>a.k-b.k);
+    if(!hits.length){res.innerHTML='<div class="m-search-empty">검색 결과가 없습니다</div>';return}
+    hits.forEach(({m})=>{
+      const locked=pcBlocked(m.catId,m.label,m.path);
+      const a=pcEl('a','sub-link'+(locked?' locked':''),`<div class="sub-icon">${m.icon}</div><div class="sub-info"><div class="sub-name">${m.label}</div>${m.group?`<div class="sub-path">${m.group}</div>`:''}</div><div class="sub-arrow">${locked?'🔒':m.popup?'↗':'›'}</div>`);
+      a.href=(m.fn||m.coming)?'#':noCache(m.path);
+      if(m.popup){a.target='_blank';a.rel='noopener noreferrer'}
+      a.onclick=e=>{
+        if(locked)return guestBlockClick(e);
+        if(m.coming){e.preventDefault();showToast('준비중입니다');return}
+        if(m.fn){e.preventDefault();new Function(m.fn)()}
+      };
+      res.appendChild(a);
+    });
+  }
+  inp.addEventListener('input',search);
+  inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)inp.blur()});  // 키보드 내리고 결과 보기
+  document.getElementById('mSearchClear').onclick=()=>{inp.value='';search();inp.focus()};
+})();
 
 /* ============= 편집 모드 토글 ============= */
 function toggleEditMode(){
