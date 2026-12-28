@@ -10,6 +10,7 @@
 //                    한글 입력 상태여도 물리 키(e.code)로 읽어 글자가 깨지지 않는다
 //  · openCamera    : 태블릿/웹캠으로 스캔 (html5-qrcode)
 //  · inspect       : IQC 판정·블랙리스트·중복·다른 호기·소진·작업 규격 확인
+//                    수입검사 미완료(대기)·불합격 → 장착 차단 + 품질팀 ntfy 알림 (mat_chk_ntfy 방)
 //  · attach/detach : material_attachment 기록
 //  · queueMesInput : PIMMES 원소재 투입 대기(mes_material_input) 저장 → 사내 동기화 프로그램이 PIMMES 반영
 //
@@ -209,6 +210,78 @@
     return ok.length === 1 ? ok[0] : null;
   }
 
+  /* ── 수입검사 미완료 · 불합격 코일 장착 차단 + 품질팀 알림 ─────────────
+     입고 때 붙인 라벨(coil_label.js)로도 QR 이 찍히므로, IQC 판정이 OK 가 아니면 여기서 막는다.
+     알림: 소재입고 화면 설정의 ntfy 방(common_code 'mat_chk_ntfy', 예: Tj4001)으로
+           "수입검사 완료 필요" 를 보낸다. 같은 코일은 기기마다 10분에 한 번만 보낸다 (연속 스캔 도배 방지) */
+  const IQC_NTFY_GROUP = 'mat_chk_ntfy';
+  const IQC_NTFY_GAP_MS = 10 * 60e3;
+  let iqcTopics = null;
+  async function iqcNtfyTopics(req) {
+    if (iqcTopics) return iqcTopics;
+    const rows = await req('GET', `common_code?select=code_value&code_group=eq.${IQC_NTFY_GROUP}&limit=1`);
+    let list = [];
+    try { list = JSON.parse((rows && rows[0] && rows[0].code_value) || '[]'); } catch (e) {}
+    iqcTopics = (list || []).map(r => String(r.topic || r.room || '').trim()).filter(Boolean);
+    return iqcTopics;
+  }
+  function judgeOf(c) { return String((c && c.final_judge) || '').trim(); }
+  function iqcPending(j) { return !j || j === '대기' || j === '미검사'; }
+  /* → true(보냄) | 'recent'(10분 안에 이미 보냄) | false(실패·알림 방 없음) */
+  async function notifyIqc(req, info) {
+    const key = `MATQR_IQC_NTFY_${info.certId}_${info.coil || 0}`;
+    try {
+      const t = parseInt(localStorage.getItem(key), 10);
+      if (t && Date.now() - t < IQC_NTFY_GAP_MS) return 'recent';
+    } catch (e) {}
+    try {
+      const topics = await iqcNtfyTopics(req);
+      if (!topics.length) return false;
+      const pend = iqcPending(info.judge);
+      const title = pend ? '[수입검사 미완료] 소재 장착 차단 — 수입검사 완료 필요' : '[IQC 불합격] 소재 장착 시도 차단';
+      const lines = [
+        `HEAT ${info.heat || '-'}${info.coilTxt || ''}`,
+        `${info.supplier || '-'} · ${info.spec || '-'} · 입고 ${String(info.receipt || '-').slice(0, 10)}`,
+        `IQC 판정: ${info.judge || '미검사'}`,
+        info.machine ? `장착 시도: ${info.machine}` : '',
+        '',
+        pend ? '현장에서 장착하려 했으나 수입검사 미완료로 차단되었습니다. 소재 수입검사를 완료(합격) 처리해 주세요.'
+             : '불합격·보류 코일을 현장에서 장착하려 했습니다. 소재 격리 상태를 확인하세요.'
+      ].filter((x, i) => x || i === 4);
+      const send = topics.map(topic => fetch('https://ntfy.sh/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic, title, message: lines.join('\n'), priority: 4, tags: [pend ? 'warning' : 'no_entry'] })
+      }).then(r => r.ok));
+      const ok = (await Promise.all(send)).some(Boolean);
+      if (ok) try { localStorage.setItem(key, String(Date.now())); } catch (e) {}
+      return ok;
+    } catch (e) { console.warn('[수입검사 알림 실패]', e); return false; }
+  }
+  /* 판정이 OK 면 null, 아니면 { title, msg } (알림까지 보낸 뒤) */
+  async function iqcBlock(req, c, coil, heat, machineName) {
+    const judge = judgeOf(c);
+    if (judge.toUpperCase() === 'OK') return null;
+    const coilCount = parseInt(c.coil_count, 10) || 1;
+    const coilTxt = coil ? ` (코일 ${coil}/${coilCount})` : '';
+    const spec = [c.material_type, c.thickness ? c.thickness + 't' : '', c.width_mm ? c.width_mm + 'W' : ''].filter(Boolean).join(' ');
+    // 알림이 늦어도 화면은 3초 안에 띄운다
+    const sent = await Promise.race([
+      notifyIqc(req, { certId: c.id, coil, heat, coilTxt, supplier: c.supplier, spec, receipt: c.receipt_date || c.recv_date, judge, machine: machineName }),
+      new Promise(ok => setTimeout(() => ok(null), 3000))
+    ]);
+    const noteTxt = sent === true ? '📢 품질팀에 "수입검사 완료 필요" 알림을 보냈습니다.'
+      : sent === 'recent' ? '📢 품질팀에 이미 알림을 보냈습니다 (10분 안).'
+      : sent === null ? '📢 품질팀에 알림을 보내는 중입니다.'
+      : '⚠ 알림을 보내지 못했습니다. 품질팀에 직접 연락하세요.';
+    const head = `HEAT ${heat || c.heat_no || '-'}${coilTxt}\n${c.supplier || '-'} · ${spec || '-'}\nIQC 판정: ${judge || '미검사'}\n\n`;
+    if (iqcPending(judge)) {
+      return { title: '장착 불가 — 수입검사 미완료', iqc: true,
+        msg: head + '수입검사가 완료(합격)되지 않은 소재는 장착할 수 없습니다.\n수입검사를 먼저 완료해야 합니다.\n\n' + noteTxt + '\n수입검사 완료 후 다시 찍어 주세요.' };
+    }
+    return { title: '장착 불가 — IQC 불합격', iqc: true,
+      msg: head + '수입검사 합격(OK) 코일만 장착할 수 있습니다.\n코일을 내리고 품질팀 지시를 따르세요.\n\n' + noteTxt };
+  }
+
   /* 코일 QR 만으로 장착 호기 찾기 (호기 QR 없이)
      ① exact : PIMMES 소재로트(machine_status.lot_no) = 코일 HEAT 이고 작업 규격도 맞는 호기
                (키오스크에 먼저 투입한 경우 — 정확히 1대)
@@ -219,7 +292,7 @@
      ③ all   : 전체 호기 (직접 선택용) */
   async function suggestMachines(req, certId, coil) {
     const [certs, msRows, master, mm] = await Promise.all([
-      req('GET', `${T_CERTS}?select=id,material_type,thickness,width_mm,heat_no,lots_detail,coil_count,final_judge,receipt_date,recv_date&id=eq.${certId}`),
+      req('GET', `${T_CERTS}?select=id,supplier,material_type,thickness,width_mm,heat_no,lots_detail,coil_count,final_judge,receipt_date,recv_date&id=eq.${certId}`),
       req('GET', 'machine_status?select=machine_code,machine_name,current_mold,current_item_code,item_name,lot_no,coil_weight,is_virtual'),
       req('GET', 'material_master_tj?select=material_name,material_type,thickness,width,mapped_models,mold_number&limit=5000'),
       machineMaster ? Promise.resolve(machineMaster) : req('GET', 'machine_master_tj?select=ho_code,maker,tonnage,active')
@@ -230,6 +303,9 @@
     const coilCount = parseInt(c.coil_count, 10) || 1;
     const lots = String(c.lots_detail || '').split(',').map(x => x.trim()).filter(Boolean);
     const coilHeat = coil && lots.length >= coil ? lots[coil - 1] : (coilCount <= 1 ? (lots[0] || c.heat_no) : null);
+    // 수입검사 미완료·불합격이면 호기를 고르기 전에 바로 차단 (+ 품질팀 알림)
+    const iqc = await iqcBlock(req, c, coil, coilHeat || c.heat_no, null);
+    if (iqc) return { block: iqc };
     const heats = new Set((coilHeat ? [coilHeat] : lots.concat(c.heat_no ? [c.heat_no] : [])).map(h => String(h).trim().toUpperCase()));
     const mat = { material_type: c.material_type, thickness: parseFloat(c.thickness) || 0, width: parseFloat(c.width_mm) || 0 };
     const items = (msRows || []).filter(r => !r.is_virtual).map(r => {
@@ -271,14 +347,16 @@
     const c = certs && certs[0];
     if (!c) return { block: { title: '장착 불가', msg: `등록되지 않은 코일입니다 (#${certId}).\n품질팀에 확인하세요.` } };
     if (!c.heat_no) return { block: { title: '장착 불가', msg: 'HEAT 번호가 없는 입고 데이터입니다. 품질팀에 확인하세요.' } };
-    const judge = String(c.final_judge || '').trim().toUpperCase();
-    if (judge !== 'OK') return { block: { title: '장착 불가 — IQC 미합격', msg: `HEAT ${c.heat_no}\nIQC 판정: ${c.final_judge || '미검사'}\n\n수입검사 합격(OK) 코일만 장착할 수 있습니다.` } };
 
     // 코일 HEAT = 코일 태그의 Heat NO. (lots_detail 의 코일순번 번째, 예: SB65954-6)
     const coilCount = parseInt(c.coil_count, 10) || 1;
     const lots = String(c.lots_detail || '').split(',').map(x => x.trim()).filter(Boolean);
     const coilHeat = coil && lots.length >= coil ? lots[coil - 1] : (coilCount <= 1 ? (lots[0] || null) : null);
     const heat = coilHeat || c.heat_no;
+
+    // 수입검사 미완료(대기)·불합격 → 장착 차단 + 품질팀에 "수입검사 완료 필요" 알림
+    const iqc = await iqcBlock(req, c, coil, heat, machineName);
+    if (iqc) return { block: iqc };
 
     const enc = encodeURIComponent;
     const heats = [...new Set([c.heat_no, coilHeat].filter(Boolean))].map(h => '"' + h.replace(/"/g, '') + '"').join(',');
@@ -495,5 +573,5 @@
 
   g.MatQR = { esc, nowKST, parseCoilQr, codeToChar, listenScanner, openCamera, closeCamera,
     composeMachineName, machineNameOf, loadJob, inspect, attach, detach, jobHtml, feedback,
-    coilLotOf, queueMesInput, cancelMesInput, changeDetach, undoQuickAttach, mesText, MES_LABEL, suggestMachines, findReceipt };
+    coilLotOf, queueMesInput, cancelMesInput, changeDetach, undoQuickAttach, mesText, MES_LABEL, suggestMachines, findReceipt, notifyIqc };
 })(window);
