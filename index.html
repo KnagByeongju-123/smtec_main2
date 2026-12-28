@@ -237,6 +237,16 @@ body.locked{overflow:hidden}
 @media (max-width:1500px){.pc-home{grid-template-columns:repeat(4,1fr)}}
 @media (max-width:1200px){.pc-home{grid-template-columns:repeat(3,1fr)}}
 .pc-card{background:var(--white);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;min-width:0;display:flex;flex-direction:column}
+/* PC 홈 검색창 */
+.pc-hs{grid-column:1/-1;position:relative}
+.pc-hs .ico{position:absolute;left:16px;top:50%;transform:translateY(-50%);font-size:16px;pointer-events:none}
+.pc-hs input{width:100%;height:46px;padding:0 16px 0 46px;border:1px solid var(--line);border-radius:var(--r);background:var(--white);color:var(--ink);font:inherit;font-size:15px;outline:0}
+.pc-hs input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+.pc-hs input::placeholder{color:var(--ink-3)}
+.pc-home .pc-hs-res{display:none;grid-column:1/-1}
+.pc-home.searching .pc-card{display:none}
+.pc-home.searching .pc-hs-res{display:flex}
+.pc-hs-res .links{grid-template-columns:repeat(3,1fr)}
 .pc-card h3{font-size:15.5px;font-weight:600;margin-bottom:10px;display:flex;align-items:center;gap:8px}
 .pc-card h3 .ic{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:var(--cb,#eef2f8);font-size:15px}
 .pc-card h3 .n{font-size:11px;color:var(--ink-3);font-weight:400;margin-left:auto}
@@ -440,7 +450,7 @@ body.locked{overflow:hidden}
   </div>
 </div>
 
-<!-- 메뉴 검색 (모바일 · PC는 상단바 검색 사용) -->
+<!-- 메뉴 검색 (모바일 · PC 홈은 pcHomeHTML 에서 표시) -->
 <div class="m-search">
   <div class="m-search-box">
     <span class="ico">🔍</span>
@@ -656,10 +666,32 @@ function pcRenderTop(){
   });
 }
 
+/* ---- 메뉴 검색 공용 (모바일 · PC 홈) ---- */
+// 띄어쓰기·가운뎃점 무시 (예: '초중종물' → '초·중·종물')
+function menuNorm(t){return (t||'').toLowerCase().replace(/[\s·]/g,'')}
+// 메뉴명 일치 → 분류명 일치 → 설명 일치 순
+function menuFind(q){
+  const rank=m=>menuNorm(m.label).includes(q)?0:menuNorm(m.group).includes(q)?1:menuNorm(m.desc).includes(q)?2:-1;
+  return pcFlat.filter(m=>m.id!=='home').map(m=>({m,k:rank(m)})).filter(x=>x.k>=0).sort((a,b)=>a.k-b.k).map(x=>x.m);
+}
+/* ---- PC 홈 검색창 ---- */
+function pcHomeSearch(inp){
+  const home=inp.closest('.pc-home'),res=home.querySelector('.pc-hs-res'),q=menuNorm(inp.value);
+  home.classList.toggle('searching',!!q);
+  if(!q){res.innerHTML='';return}
+  const hits=menuFind(q);
+  res.innerHTML=`<h3>검색 결과<span class="n">${hits.length}개</span></h3>`+(hits.length?'<div class="links">'+hits.map(m=>`<a class="${pcBlocked(m.catId,m.label,m.path)?'locked':''}" onclick="pcOpenTab(pcFind('${m.id}'))">${m.icon} ${m.label}<small>${m.group}${m.popup?' ↗':''}</small></a>`).join('')+'</div>':'<div class="desc">검색 결과가 없습니다</div>');
+}
+function pcHomeSearchKey(e,inp){
+  if(e.isComposing)return;
+  if(e.key==='Escape'){inp.value='';pcHomeSearch(inp)}
+  else if(e.key==='Enter'){const a=inp.closest('.pc-home').querySelector('.pc-hs-res a');if(a)a.click()}  // 첫 결과 열기
+}
+
 /* ---- 홈 ---- */
 function pcHomeHTML(){
   const favs=pcFavs.map(id=>pcFind(id)).filter(Boolean);
-  let h='<div class="pc-home">';
+  let h='<div class="pc-home"><div class="pc-hs"><span class="ico">🔍</span><input type="search" placeholder="메뉴 검색 (예: 불량, 금형, 출하) · Enter: 첫 결과 열기 · Esc: 지우기" aria-label="메뉴 검색" autocomplete="off" oninput="pcHomeSearch(this)" onkeydown="pcHomeSearchKey(event,this)"></div><div class="pc-card pc-hs-res"></div>';
   if(favs.length){
     h+=`<div class="pc-card" style="grid-column:1/-1"><h3><span class="ic" style="background:#fff3dc">★</span>즐겨찾기<span class="n">${favs.length}</span></h3><div class="links" style="grid-template-columns:repeat(4,1fr)">`+favs.map(m=>`<a onclick="pcOpenTab(pcFind('${m.id}'))">${m.icon} ${m.label}<small>${m.group}</small></a>`).join('')+'</div></div>';
   }
@@ -912,18 +944,14 @@ function toggleCat(h){const cat=h.closest('.cat'),p=cat.querySelector('.cat-pane
 /* ============= 메뉴 검색 (모바일) ============= */
 (function(){
   const inp=document.getElementById('mMenuSearch'),res=document.getElementById('mSearchRes');
-  // 띄어쓰기·가운뎃점 무시 (예: '초중종물' → '초·중·종물')
-  const norm=t=>(t||'').toLowerCase().replace(/[\s·]/g,'');
   function search(){
-    const q=norm(inp.value);
+    const q=menuNorm(inp.value);
     document.body.classList.toggle('m-searching',!!inp.value);
     res.innerHTML='';
     if(!q){res.innerHTML='<div class="m-search-empty">검색어를 입력하세요</div>';return}
-    // 메뉴명 일치 → 분류명 일치 → 설명 일치 순
-    const rank=m=>norm(m.label).includes(q)?0:norm(m.group).includes(q)?1:norm(m.desc).includes(q)?2:-1;
-    const hits=pcFlat.filter(m=>m.id!=='home').map(m=>({m,k:rank(m)})).filter(x=>x.k>=0).sort((a,b)=>a.k-b.k);
+    const hits=menuFind(q);
     if(!hits.length){res.innerHTML='<div class="m-search-empty">검색 결과가 없습니다</div>';return}
-    hits.forEach(({m})=>{
+    hits.forEach(m=>{
       const locked=pcBlocked(m.catId,m.label,m.path);
       const a=pcEl('a','sub-link'+(locked?' locked':''),`<div class="sub-icon">${m.icon}</div><div class="sub-info"><div class="sub-name">${m.label}</div>${m.group?`<div class="sub-path">${m.group}</div>`:''}</div><div class="sub-arrow">${locked?'🔒':m.popup?'↗':'›'}</div>`);
       a.href=(m.fn||m.coming)?'#':noCache(m.path);
