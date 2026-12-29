@@ -9765,7 +9765,7 @@ function saveProject(){
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `tool3_${kind}_${new Date().toISOString().slice(0,10)}_${Date.now()}.json`;
+  a.download = `tool3_${kind}_${new Date(Date.now()+324e5).toISOString().slice(0,10)}_${Date.now()}.json`;
   a.click();
   URL.revokeObjectURL(url);
   toast(`💾 저장 완료 · ${kind} (2D ${n2d} / 3D ${n3d})`);
@@ -10324,7 +10324,7 @@ function exportSTL(){
     dv.setUint16(off, 0, true); off+=2;
   });
 
-  const defaultName = 'Catia3D_' + new Date().toISOString().slice(0,10).replace(/-/g,'');
+  const defaultName = 'Catia3D_' + new Date(Date.now()+324e5).toISOString().slice(0,10).replace(/-/g,'');
   const inputName = prompt('STL 파일명을 입력하세요 (.stl 자동 추가)', defaultName);
   if(inputName === null) return;
   const fileName = (inputName.trim() || defaultName).replace(/\.stl$/i,'') + '.stl';

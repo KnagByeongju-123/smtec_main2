@@ -12,6 +12,7 @@
 //  · inspect       : IQC 판정·블랙리스트·중복·다른 호기·소진·작업 규격 확인
 //  · attach/detach : material_attachment 기록
 //  · queueMesInput : PIMMES 원소재 투입 대기(mes_material_input) 저장 → 사내 동기화 프로그램이 PIMMES 반영
+//  · mesNote       : 장착 완료 화면 안내 — PIMMES 로트가 아직 이 코일이 아니면 [원소재 투입]을 누르라고 알림
 //
 //  req(method, path, body) : 각 화면의 Supabase REST 호출 함수 (실패 시 throw, JSON 반환)
 // ============================================================
@@ -280,13 +281,15 @@
     const coilHeat = coil && lots.length >= coil ? lots[coil - 1] : (coilCount <= 1 ? (lots[0] || null) : null);
     const heat = coilHeat || c.heat_no;
 
+    const receiptDate = c.receipt_date || c.recv_date || '';
     const enc = encodeURIComponent;
     const heats = [...new Set([c.heat_no, coilHeat].filter(Boolean))].map(h => '"' + h.replace(/"/g, '') + '"').join(',');
-    const [ex, hist, onThis] = await Promise.all([
-      req('GET', `${T_EXCLUDED}?select=heat_no,reason&is_active=eq.true&heat_no=in.(${enc(heats)})`).catch(() => []),
-      req('GET', `${T_ATTACH}?select=id,machine_code,status&cert_id=eq.${c.id}`).catch(() => []),
-      req('GET', `${T_ATTACH}?select=*&status=eq.attached&machine_code=eq.${enc(machineName)}&order=attach_time.desc`).catch(() => [])
-    ]);
+    const [ex, hist, onThis, rcp] = await Promise.all([
+      req('GET', `${T_EXCLUDED}?select=heat_no,reason&is_active=eq.true&heat_no=in.(${enc(heats)})`),
+      req('GET', `${T_ATTACH}?select=id,cert_id,machine_code,status,heat_no&cert_id=eq.${c.id}`),
+      req('GET', `${T_ATTACH}?select=*&status=eq.attached&machine_code=eq.${enc(machineName)}&order=attach_time.desc`),
+      findReceipt(req, coilHeat || (coilCount <= 1 ? c.heat_no : null), parseFloat(c.thickness) || 0, parseFloat(c.width_mm) || 0, receiptDate)   // 이 코일의 입고 기록 (중량). 못 찾아도 장착은 된다
+    ]);   // 조회 실패를 '이상 없음'으로 보지 않도록 여기서 오류로 멈춘다 (찍는 즉시 장착되므로)
     if (ex && ex.length) return { block: { title: '장착 불가 — 사용금지 HEAT', msg: `HEAT ${ex[0].heat_no || heat}\n사유: ${ex[0].reason || '-'}\n\n블랙리스트에 등록된 소재입니다. 품질팀에 연락하세요.` } };
 
     const coilTxt = coil ? ` (코일 ${coil}/${coilCount})` : '';
@@ -297,25 +300,32 @@
     const otherMc = [...new Set((hist || []).filter(h => h.status === 'attached' && h.machine_code !== machineName).map(h => h.machine_code))];
     const usedUp = (hist || []).filter(h => h.status === 'consumed').length;
     const warns = [];
+    let hold = false;   // true = 즉시 장착하지 않고 확인창을 거친다 (이미 쓴 코일 · 다른 호기에 걸린 코일)
     if (coilCount <= 1) {
       if (otherMc.length) return { block: { title: '장착 불가 — 다른 호기에 장착중', msg: `HEAT ${heat}\n현재 ${otherMc.join(', ')}에 장착되어 있습니다.\n\n먼저 그 호기에서 탈착 처리하세요.` } };
-      if (usedUp) return { block: { title: '장착 불가 — 소진 처리된 코일', msg: `HEAT ${heat}\n이미 소진 처리된 코일입니다.\n잘못 처리된 경우 품질팀에 연락하세요.` } };
+      if (usedUp) { hold = true; warns.push('이미 다 쓴 것(소진)으로 처리된 코일입니다. 남은 코일을 다시 거는 것이 맞는지 확인하세요.'); }
     } else {
-      if (otherMc.length) warns.push(`같은 입고LOT 코일이 ${otherMc.join(', ')}에 장착중입니다. 라벨의 코일 번호가 다른지 확인하세요.`);
+      const same = (hist || []).filter(sameCoil);
+      const sameOther = [...new Set(same.filter(h => h.status === 'attached' && h.machine_code !== machineName).map(h => h.machine_code))];
+      if (sameOther.length) { hold = true; warns.push(`이 코일은 ${sameOther.join(', ')}에 장착중으로 되어 있습니다. 라벨을 확인하세요.`); }
+      else if (same.some(h => h.status === 'consumed')) { hold = true; warns.push('이미 다 쓴 것(소진)으로 처리된 코일입니다. 남은 코일을 다시 거는 것이 맞는지 확인하세요.'); }
+      else if (otherMc.length) warns.push(`같은 입고LOT 코일이 ${otherMc.join(', ')}에 장착중입니다. 라벨의 코일 번호가 다른지 확인하세요.`);
       if (usedUp >= coilCount) warns.push(`이 입고LOT은 코일 ${coilCount}개 중 ${usedUp}건이 이미 소진 처리되었습니다.`);
     }
 
     const mat = {
       cert_id: c.id, heat_no: heat, cert_heat: c.heat_no, coil_lot: coilHeat, lot_no: c.lot_no || c.lots_detail || '', supplier: c.supplier || '',
       material_type: c.material_type || '', thickness: parseFloat(c.thickness) || 0, width: parseFloat(c.width_mm) || 0,
-      receipt_kg: parseFloat(c.weight) || 0, receipt_date: c.receipt_date || c.recv_date || '',
+      receipt_kg: parseFloat(c.weight) || 0, receipt_date: receiptDate,   // 입고 전체 중량
+      // 찍은 코일 1개 중량. 코일이 여러 개인데 입고 기록을 못 찾으면 비워 둔다 (전체÷개수는 실제와 수백 kg 까지 달라 쓰지 않는다)
+      coil_kg: parseFloat(rcp && rcp.net_weight) || (coilCount <= 1 && parseFloat(c.weight)) || null,
       cert_no: c.lot_no ? String(c.lot_no).substring(0, 16) : ('CERT-' + c.id),
       coil_seq: coil, coil_count: coilCount,
       lots   // 코일별 로트 (라벨 코일 순번 순서)
     };
     let job = null, chk = { status: 'unknown', diffs: [], spec: null };
     try { job = await loadJob(req, machineName); chk = MatSpec.checkSpec(mat, job); } catch (e) { console.warn('작업 규격 조회 실패:', e); }
-    return { mat, warns, onThis: onThis || [], job, chk };
+    return { mat, warns, onThis: onThis || [], job, chk, hold };
   }
 
   /* 장착 기록 → 생성된 행 */
@@ -325,7 +335,7 @@
       machine_code: machineName, cert_id: mat.cert_id, cert_no: mat.cert_no, heat_no: mat.heat_no, lot_no: mat.lot_no,
       supplier: mat.supplier, material_type: mat.material_type, thickness: mat.thickness, width: mat.width,
       attach_time: nowKST(), attach_user_id: u.id || null, attach_user_name: u.name || null, attach_user_dept: u.dept || null,
-      attach_qty_kg: mat.receipt_kg, status: 'attached'
+      attach_qty_kg: mat.coil_kg, status: 'attached'
     });
     return Array.isArray(rows) ? rows[0] : rows;
   }
@@ -338,7 +348,12 @@
       detach_type: type, detach_remain_kg: remainKg == null ? null : remainKg,
       status: type === 'consumed' ? 'consumed' : 'detached'
     });
-    // 불량 소재 / 잘못된 입고 → 그 HEAT 사용금지(블랙리스트) 등록 (장착 화면 탈착 모달과 같은 처리)
+    await afterDetach(req, row, type, u);
+    await cancelMesInput(req, row, type);
+  }
+
+  // 불량 소재 / 잘못된 입고 → 그 HEAT 사용금지(블랙리스트) 등록 (장착 화면 탈착 모달과 같은 처리)
+  async function afterDetach(req, row, type, u) {
     if ((type === 'defect' || type === 'wrong_receipt') && row.heat_no) {
       try {
         await req('POST', T_EXCLUDED, {
@@ -348,7 +363,33 @@
       } catch (e) { console.warn('[블랙리스트 등록 실패]', e); }
     }
     if (type === 'defect') await logMaterialDefect(req, row, u);
-    await cancelMesInput(req, row, type);
+  }
+
+  /* QR 즉시 장착: 기존 코일은 '다 씀(소진)'으로 자동 처리 → 완료 화면에서 남음/불량으로 바꿀 수 있음 */
+  async function changeDetach(req, row, type, user) {
+    const u = user || {};
+    const done = await req('PATCH', `${T_ATTACH}?id=eq.${row.id}&status=neq.attached`, {
+      detach_type: type, status: type === 'consumed' ? 'consumed' : 'detached',
+      detach_user_id: u.id || null, detach_user_name: u.name || null, detach_user_dept: u.dept || null
+    });
+    if (Array.isArray(done) && !done.length) throw new Error('기존 코일이 이미 다시 장착되어 바꿀 수 없습니다.');
+    await afterDetach(req, row, type, u);
+  }
+
+  /* QR 즉시 장착 [장착 취소]: 새 코일은 '잘못된 장착'으로 탈착, 자동 소진 처리한 기존 코일은 다시 장착중으로 */
+  async function undoQuickAttach(req, newRow, oldRows, user) {
+    if (newRow && newRow.id) {
+      // 완료 화면을 열어 둔 사이 다른 코일로 바뀌었으면 되돌리지 않는다 (한 호기에 두 코일이 걸리는 것 방지)
+      const now = await req('GET', `${T_ATTACH}?select=id,status&id=eq.${newRow.id}`);
+      if (!now || !now[0] || now[0].status !== 'attached') throw new Error('이미 다른 코일로 교체되었거나 탈착된 상태라 취소할 수 없습니다.');
+    }
+    if (newRow && newRow.id) await detach(req, newRow, 'wrong_attach', user, null);
+    for (const a of oldRows || []) {
+      await req('PATCH', `${T_ATTACH}?id=eq.${a.id}`, {
+        status: 'attached', detach_time: null, detach_type: null, detach_remain_kg: null,
+        detach_user_id: null, detach_user_name: null, detach_user_dept: null
+      });
+    }
   }
 
   /* 현장 QR 교체의 [기존 코일 불량] → MES 모니터링 [소재불량 등록]과 같은 점검기록(mes_check_log, category 'mat')
@@ -403,14 +444,15 @@
   }
   async function queueMesInput(req, opt) {
     const { mat, machineName, attachRow, user, source } = opt;
+    let mes = null, kg = null;   // 방금 읽은 PIMMES 로트 상태 · 이 코일의 입고 중량 (mesNote 가 사용)
     try {
-      const ho = MatSpec.hoOf(machineName);
-      const msRows = await req('GET', 'machine_status?select=machine_code,machine_name,current_wo,current_item_code,is_virtual');
-      const ms = (msRows || []).find(r => !r.is_virtual && MatSpec.hoOf(String(r.machine_name || '').split('_')[0]) === ho);
-      if (!ms) return { status: 'skip', msg: 'PIMMES 설비를 찾지 못함' };
+      const ms = await readMes(req, machineName);
+      if (!ms) return { status: 'skip', msg: 'PIMMES 설비를 찾지 못함', mes: { k: 'none' } };
       const lot = coilLotOf(mat);
       let rcp = null;
       if (lot) rcp = await findReceipt(req, lot, mat.thickness, mat.width, mat.receipt_date);
+      kg = rcp ? parseFloat(rcp.net_weight) || null : null;
+      mes = mesLotState(ms, mat, kg);
       const reason = !lot ? '코일 순번을 알 수 없음 (라벨 QR 이 아닌 목록 선택)'
         : !rcp ? `PIMMES 입고번호를 특정하지 못함 (로트 ${lot}, 입고 ${String(mat.receipt_date || '-').slice(0, 10)})` : null;
       const row = {
@@ -423,14 +465,111 @@
         status: reason ? 'manual' : 'pending', error_msg: reason
       };
       const saved = await req('POST', 'mes_material_input', row);
-      return { status: row.status, msg: reason, row: Array.isArray(saved) ? saved[0] : saved };
+      return { status: row.status, msg: reason, row: Array.isArray(saved) ? saved[0] : saved, mes, kg };
     } catch (e) {
       console.warn('[PIMMES 투입 대기 저장 실패]', e);
-      return { status: 'fail', msg: e.message };
+      return { status: 'fail', msg: e.message, mes, kg };
     }
   }
   const MES_LABEL = { cancelled: 'PIMMES 투입 취소', pending: 'PIMMES 반영 대기', processing: 'PIMMES 반영 중', synced: 'PIMMES 반영 완료', error: 'PIMMES 반영 오류', manual: 'PIMMES 직접 투입 필요', skip: 'PIMMES 연동 안 됨', fail: 'PIMMES 대기 저장 실패' };
   function mesText(r) { return r ? (MES_LABEL[r.status] || r.status) + (r.msg ? ` — ${r.msg}` : '') : ''; }
+
+  /* ── MES(PIMMES) 투입 안내 ────────────────────────────────
+     QR 장착은 우리 시스템에만 저장되고 PIMMES 는 바뀌지 않는다. 그래서 장착 완료 화면에서 PIMMES 소재로트가
+     아직 이 코일이 아니면 [원소재 투입]을 누르라고 알리고, 바뀌면 지운다. PIMMES 데이터(machine_status)는 읽기만 한다.
+       same    이 코일이 걸려 있음 → 안내 없음
+       diff    다른 로트, 또는 걸린 로트 없음
+       check   로트 번호는 같지만 다른 코일일 수 있음 → MES 에 걸린 코일의 중량·잔량을 보여 주고 작업자가 판단
+               · 중량이 다름: 태경스틸은 입고마다 같은 번호를 다시 쓴다 (38호기 SB65954-4 508kg 다음에 616kg)
+                 단, 쓰다 남은 코일을 다시 걸면 PIMMES 가 남은 중량으로 새로 잡으므로 다른 코일이라고 단정하지 않는다
+               · 잔량이 절반 미만: 송원테크는 한 입고의 코일 번호와 중량이 모두 같다 (CPJD455A 470kg)
+               · 코일 순번을 모름: 라벨 QR 이 아니라 목록에서 고른 경우
+       unknown 설비 데이터가 10분 넘게 안 들어옴(점심·야간) 또는 조회 실패
+       none    PIMMES 에 없는 설비 → 안내 없음 */
+  const MES_STALE_MS = 10 * 60e3;                  // machine_status 는 약 3분마다 들어온다
+  const MES_POLL_MS = 20e3, MES_POLL_MAX = 90;     // 완료 화면을 열어 둔 동안 20초마다, 최대 30분
+  let mesSeq = 0;
+
+  async function readMes(req, machineName, code) {
+    const ho = MatSpec.hoOf(machineName);
+    const rows = await req('GET', 'machine_status?select=machine_code,machine_name,current_wo,current_item_code,lot_no,lot_source,coil_weight,remain_weight,updated_at,is_virtual'
+      + (code ? `&machine_code=eq.${encodeURIComponent(code)}` : ''));
+    return (rows || []).find(r => !r.is_virtual && MatSpec.hoOf(String(r.machine_name || '').split('_')[0]) === ho) || null;
+  }
+
+  /* coilKg : 이 코일의 입고 중량 (모르면 null) */
+  function mesLotState(ms, mat, coilKg) {
+    if (!ms) return { k: 'none' };
+    const up = x => String(x == null ? '' : x).trim().toUpperCase();
+    const num = x => { const n = parseFloat(x); return isNaN(n) ? null : n; };
+    const own = !ms.lot_source || ms.lot_source === 'own';   // 후공정이 앞 공정에서 물려받은 로트는 투입한 코일이 아니다
+    const s = { k: 'diff', lot: own && up(ms.lot_no) !== '*' ? String(ms.lot_no || '').trim() : '', at: ms.updated_at || null,
+      code: ms.machine_code, kg: num(ms.coil_weight), remain: num(ms.remain_weight), coilKg: coilKg || null };
+    const coil = coilLotOf(mat);
+    const mine = coil ? [coil] : (mat.lots || []).concat(mat.heat_no || []);
+    if (s.lot && mine.some(x => up(x) === up(s.lot))) {
+      const otherKg = s.kg && s.coilKg && Math.abs(s.kg - s.coilKg) > 1;
+      const mostlyUsed = s.kg && s.remain != null && s.remain < s.kg / 2;
+      if (coil && !otherKg && !mostlyUsed) { s.k = 'same'; return s; }
+      s.k = 'check';
+    }
+    if (!s.at || Date.now() - new Date(s.at).getTime() > MES_STALE_MS) s.k = 'unknown';
+    return s;
+  }
+
+  function mesTime(at) {   // 오늘이면 09:47, 아니면 12/28 16:56 (한국 시간)
+    const kst = t => new Date(t + 9 * 3600e3).toISOString();
+    const a = kst(new Date(at).getTime());
+    return (a.slice(0, 10) === kst(Date.now()).slice(0, 10) ? '' : a.slice(5, 10).replace('-', '/') + ' ') + a.slice(11, 16);
+  }
+  function mesNoteText(s) {
+    const kg = x => Math.round(x) + 'kg';
+    const nw = x => `<span style="white-space:nowrap">${x}</span>`;   // 로트번호·버튼 이름이 줄 가운데서 잘리지 않게
+    const press = 'PIMMES에서 ' + nw('<b>[원소재 투입]</b>을 눌러 주세요');
+    if (s.k === 'unknown') return `⚠️ 지금은 MES 로트를 ${nw('확인할 수 없습니다')}<br>PIMMES에서 ${nw('<b>[원소재 투입]</b>을 눌렀는지')} ${nw('확인해 주세요')}${s.at ? `<small>마지막 수신 ${mesTime(s.at)}</small>` : ''}`;
+    const foot = `<small>${mesTime(s.at)} 기준 · 눌렀으면 3분쯤 뒤 바뀝니다</small>`;
+    if (s.k === 'check') {
+      const lot = `<b>${esc(s.lot)}</b>`;
+      const now = s.kg ? nw(lot) + ' ' + nw(`${kg(s.kg)} 코일${s.remain != null ? `(${kg(s.remain)} 남음)` : ''}입니다`) : nw(lot + '입니다');
+      return `⚠️ MES는 ${now}<br>방금 건 코일${s.coilKg ? `(${kg(s.coilKg)})` : ''}과 같으면 그대로 두고, 다르면 ${press}${foot}`;
+    }
+    return `⚠️ ${s.lot ? `MES는 아직 ${nw(`<b>${esc(s.lot)}</b>입니다`)}` : 'MES에는 아직 걸린 소재가 없습니다'}<br>${press}${foot}`;
+  }
+
+  /* queued : queueMesInput 결과 · cls : 안내 상자 CSS 클래스
+     → { need(): 안내가 필요한지, html(): 완료 화면에 넣을 HTML, start(isOpen): 화면이 열려 있는 동안 다시 확인 } */
+  async function mesNote(req, mat, machineName, queued, cls) {
+    const q = queued || {}, id = 'mesNote' + (++mesSeq);
+    let s = q.mes || null, shown = false, left = MES_POLL_MAX, run = 0;
+    const load = async () => {
+      try { s = mesLotState(await readMes(req, machineName, s && s.code), mat, q.kg); }
+      catch (e) { if (!s) s = { k: 'unknown' }; }   // 한 번 조회에 실패했다고 앞서 확인한 내용을 지우지 않는다
+    };
+    if (!s) {   // 투입 대기 저장이 실패해 상태를 못 받은 경우 — 완료 화면이 늦어지지 않게 3초까지만 기다린다
+      await Promise.race([load(), new Promise(r => setTimeout(r, 3000))]);
+      if (!s) s = { k: 'unknown' };
+    }
+    const need = () => s.k !== 'same' && s.k !== 'none';
+    const inner = () => {
+      if (need()) { shown = true; return `<div class="${cls}">${mesNoteText(s)}</div>`; }
+      return shown && s.k === 'same' ? `<div class="${cls} ok">✅ MES 로트도 ${esc(s.lot)}입니다</div>` : '';
+    };
+    const start = isOpen => {
+      const my = ++run;   // 화면을 다시 열면 앞서 돌던 확인은 멈춘다
+      const tick = async () => {
+        if (my !== run || !isOpen() || !document.getElementById(id)) return;   // 화면이 닫히거나 다른 창으로 바뀌면 그만 확인
+        if (document.hidden) { setTimeout(tick, 2000); return; }                 // 휴대폰 화면이 꺼진 동안은 쉬고, 다시 켜면 바로 확인
+        if (left-- <= 0) return;
+        await load();
+        const el = my === run && document.getElementById(id);
+        if (!el) return;
+        el.innerHTML = inner();
+        if (need()) setTimeout(tick, MES_POLL_MS);
+      };
+      if (need()) setTimeout(tick, MES_POLL_MS);
+    };
+    return { need, html: () => `<div id="${id}">${inner()}</div>`, start };
+  }
 
   /* 확인창에 넣을 작업 규격 안내 HTML (cls: 화면별 CSS 클래스 접두) */
   function jobHtml(res) {
@@ -446,6 +585,14 @@
     return `<div class="mq-warn">작업 규격을 확인할 수 없습니다${job ? ` (품번 ${esc(job.item || '-')} · 금형 ${esc(job.mold || '-')} — 소재마스터 미등록)` : ''}.<br>작업지시서의 소재 규격을 직접 확인하세요.</div>`;
   }
 
+  /* 서버가 장착을 저장할 때 작업 규격과 한 번 더 대조한 결과(material_attachment.spec_check, sql/material_spec_fp.sql)
+     sc 가 없으면(서버 기능이 없던 때의 기록) 화면에서 대조한 결과(chk)로 본다 */
+  const specChecked = (sc, chk) => { const v = sc && sc.v ? sc.v : chk && chk.status; return v === 'ok' || v === 'mismatch'; };
+  function specRecHtml(sc, cls, tail) {
+    if (!sc || sc.v !== 'mismatch') return '';
+    return `<div class="${cls}">🚫 규격이 다른 코일로 기록했습니다<br>${(sc.diffs || []).map(esc).join('<br>')}<br>필요 규격 ${esc(sc.need || '-')}${sc.noti ? '<br>품질팀에 알림을 보냈습니다.' : ''}${tail ? '<br>' + esc(tail) : ''}</div>`;
+  }
+
   function feedback(ok) {
     try { if (navigator.vibrate) navigator.vibrate(ok ? 60 : [120, 60, 120]); } catch (e) {}
     try {
@@ -458,6 +605,6 @@
   }
 
   g.MatQR = { esc, nowKST, parseCoilQr, codeToChar, listenScanner, openCamera, closeCamera,
-    composeMachineName, machineNameOf, loadJob, inspect, attach, detach, jobHtml, feedback,
-    coilLotOf, queueMesInput, cancelMesInput, mesText, MES_LABEL, suggestMachines, findReceipt };
+    composeMachineName, machineNameOf, loadJob, inspect, attach, detach, jobHtml, specChecked, specRecHtml, feedback,
+    coilLotOf, queueMesInput, cancelMesInput, changeDetach, undoQuickAttach, mesText, MES_LABEL, suggestMachines, findReceipt, mesNote, mesLotState };
 })(window);

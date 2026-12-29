@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=11"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>알림 발송 현황 v1.1</title>
+<!-- 서버가 보낸 알림(noti.log)이 방에 도착했는지 본다. 자료는 ntfy_status() 한 번으로 받는다 (만드는 곳: sql/ntfy_log.sql)
+     · 화면이 보내는 알림도 audit.js 가 서버로 넘겨 여기에 함께 남는다
+     · 도착 = ntfy 방에 들어간 것. 휴대폰이 울렸는지는 ntfy 가 알려 주지 않는다 -->
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#1f2937;--mut:#6b7280;--line:#e5e7eb;--pri:#1d4ed8;--ok:#047857;--warn:#b45309;--ng:#b91c1c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px 'Malgun Gothic','Apple SD Gothic Neo',sans-serif}
+header{background:#0f172a;color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:18px}
+header p{margin:4px 0 0;font-size:12px;color:#cbd5e1}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.bar input{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit}
+button{padding:7px 14px;border:0;border-radius:6px;background:var(--pri);color:#fff;font:inherit;cursor:pointer}
+button.sub{background:#475569}button.s{padding:4px 10px;font-size:12px}
+.kpi{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 0}
+.kpi div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-width:104px}
+.kpi b{display:block;font-size:22px}.kpi span{font-size:12px;color:var(--mut)}
+#msg{padding:8px 16px 0;color:var(--mut);font-size:12px;min-height:22px}
+.box{margin:8px 16px 0;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px}
+.box h2{margin:0 0 6px;font-size:15px;color:var(--ng);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.tabs{display:flex;gap:4px;padding:14px 16px 0;overflow-x:auto}
+.tabs button{background:#e2e8f0;color:#334155;border-radius:8px 8px 0 0;white-space:nowrap}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--pri);font-weight:700;box-shadow:inset 0 2px 0 var(--pri)}
+.list{margin:0 16px 14px;background:var(--card);border:1px solid var(--line);border-radius:0 8px 8px 8px}
+.r{display:flex;gap:10px;align-items:flex-start;padding:9px 14px;border-top:1px solid var(--line)}
+.r:first-child{border-top:0}.box .r{padding:8px 0;border-color:#fecaca}
+.r time{flex:0 0 78px;color:var(--mut);font-size:13px;padding-top:1px;font-variant-numeric:tabular-nums}
+.r .m{flex:1;min-width:0}.r .m b{font-weight:700;overflow-wrap:anywhere}
+.r small{display:block;color:var(--mut);margin-top:2px;overflow-wrap:anywhere}
+.r pre{margin:6px 0 0;padding:8px 10px;background:#f8fafc;border:1px solid var(--line);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 inherit;font-family:inherit}
+.r .e{flex:0 0 auto;text-align:right}
+.r.c{cursor:pointer}.r.c:hover{background:#f8fafc}
+.tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;background:#e2e8f0;color:#475569;white-space:nowrap}
+.tag.ok{background:#d1fae5;color:var(--ok)}.tag.w{background:#fef3c7;color:var(--warn)}.tag.ng{background:#fee2e2;color:var(--ng)}
+.sw{width:74px;padding:6px 0;font-weight:700;background:#cbd5e1;color:#334155}.sw[aria-checked=true]{background:var(--ok);color:#fff}
+.mut{color:var(--mut)}.bad{color:var(--ng)}.none{padding:14px;color:var(--mut);line-height:1.7;border-top:1px solid var(--line)}.none:first-child{border-top:0}
+.help{margin:0 16px 16px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:12px;line-height:1.7}
+@media (max-width:560px){.r{flex-wrap:wrap}.r time{flex-basis:100%}.r .e{text-align:left}.kpi div{min-width:0;flex:1 1 28%;padding:8px 10px}}
+@media print{.bar,.tabs,.help,#msg,button{display:none}body{background:#fff}}
+</style>
+</head>
+<body>
+<header>
+  <h1>📣 알림 발송 현황</h1>
+  <p>서버가 보낸 알림이 방에 도착했는지 1분마다 확인합니다 — 못 간 알림은 자동으로 다시 보냅니다</p>
+</header>
+<div class="bar">
+  <input type="date" id="from" aria-label="시작일"> ~ <input type="date" id="to" aria-label="종료일">
+  <button onclick="load()">조회</button>
+  <input id="q" placeholder="알림 이름·내용·방" aria-label="찾기" oninput="draw()">
+</div>
+<div class="kpi" id="kpi"></div>
+<div id="msg" role="status"></div>
+<div id="alert"></div>
+<div class="tabs" role="tablist" id="tabs"></div>
+<div class="list" id="list"></div>
+<div class="help">
+  · <b>도착</b>은 알림이 ntfy 방에 들어갔다는 뜻입니다. 휴대폰이 울리지 않으면 ntfy 앱에서 그 방을 구독했는지 확인해 주세요.<br>
+  · 못 간 알림은 2분·10분·30분·60분 뒤 자동으로 다시 보내고, 그래도 안 되면 <b>실패</b>로 남아 품질 방에 알려 줍니다.<br>
+  · ntfy 는 하루 250통까지 받습니다(오전 9시에 다시 채워짐). 다 쓰면 다음 날 오전 9시에 이어서 보냅니다.<br>
+  · 온습도 모니터링·검사기 작업일보·금형 제작 화면은 다른 저장소에 있어 여기에 나오지 않습니다.
+</div>
+<script>
+const SB='https://omngtyewdaqpphnzeate.supabase.co';
+const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tbmd0eWV3ZGFxcHBobnplYXRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4ODk4ODksImV4cCI6MjA5MDQ2NTg4OX0.Zxur3t02JHtOcXforCMSwO3i2mMaf5sViE0tXXUC0-s';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>new Date(Date.now()+324e5).toISOString().slice(0,10);
+const at=(t,s)=>{if(!t)return s||'';const k=new Date(+new Date(t)+324e5).toISOString();return(k.slice(0,10)===today()?'':k.slice(5,10).replace('-','/')+' ')+k.slice(11,16)};
+const me=()=>{const u=window.tjAudit&&window.tjAudit.user();return(u&&u.name)||''};
+const VIA={server:'서버',page:'화면',job:'예약 프로그램'};
+let D=null,tab='rows',open=null;
+
+async function rpc(fn,b){
+  const r=await fetch(SB+'/rest/v1/rpc/'+fn,{method:'POST',headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+  const t=await r.text();if(!r.ok)throw new Error(r.status+' '+t.slice(0,160));return t?JSON.parse(t):null;
+}
+async function load(quiet){
+  if(!quiet)$('msg').textContent='불러오는 중…';
+  try{D=await rpc('ntfy_status',{p:{from:$('from').value,to:$('to').value}});$('msg').textContent=''}
+  catch(e){$('msg').textContent='불러오지 못했습니다: '+e.message;return}
+  draw();
+}
+const TAG={ok:['ok','도착'],wait:['','확인 중'],again:['w','다시 보내는 중'],fail:['ng','실패'],hold:['','꺼 둔 방']};
+const tag=x=>`<span class="tag ${TAG[x.state][0]}">${TAG[x.state][1]}</span>`;
+const hit=(...a)=>{const q=$('q').value.trim().toLowerCase();return !q||a.join(' ').toLowerCase().includes(q)};
+const none=t=>`<div class="none">${t}</div>`;
+/* 알림 한 줄 : 누르면 보낸 내용이 펼쳐진다 */
+function row(x,act){
+  const from=[x.nm,x.via==='page'?'화면'+(x.who?' · '+x.who:''):VIA[x.via],x.topic&&'방 '+x.topic].filter(Boolean).map(esc).join(' · ');
+  const st=x.state==='ok'?(x.tries>1?` <span class="mut">${x.tries}번째에 도착</span>`:''):x.state==='again'?` · ${at(x.next_at)}에 다시`:'';
+  return `<div class="r c" data-row="${x.id}"><time>${at(x.at)}</time><div class="m"><b>${esc(x.title||x.nm)}</b><small>${from}</small>${x.why?`<small class="bad">${esc(x.why)}${st}</small>`:st?`<small>${st}</small>`:''}
+    ${open===x.id?`<pre>${esc(x.msg||'내용 없음')}</pre>`:''}</div><div class="e">${tag(x)}${act&&x.via!=='job'?`<br><button class="s" style="margin-top:6px" data-again="${x.id}">지금 다시 보내기</button>`:''}</div></div>`;
+}
+function draw(){
+  if(!D)return;
+  const R=D.rows,n=s=>R.filter(x=>x.state===s).length,k=(v,t,c)=>`<div><b${v&&c?` style="color:var(--${c})"`:''}>${v}</b><span>${t}</span></div>`;
+  /* 하루 250통은 한국시간 오전 9시(UTC 0시)부터 센다. ntfy 는 서버가 여러 대라 쓴 통수를 제각각 알려 주므로 우리 기록으로 세고, ntfy 가 알려 준 것은 거의 찼을 때 빨갛게만 쓴다 */
+  const Q=D.quota,t9=Date.now()-Date.now()%864e5,sent=$('to').value===today()&&+new Date($('from').value+'T00:00+09:00')<=t9?R.filter(x=>x.via!=='job'&&x.state!=='hold'&&+new Date(x.at)>=t9).length:null,full=sent>=200||(Q&&Q.limit-Q.used<40);
+  $('kpi').innerHTML=k(R.length-n('hold'),'보낸 알림')+k(n('ok'),'도착','ok')+k(n('again')+n('wait'),'보내는 중','warn')+k(n('fail'),'실패','ng')+(sent==null?'':`<div><b${full?' style="color:var(--ng)"':''}>${sent}</b><span>9시 이후 발송 / 하루 250</span></div>`);
+  // 확인해야 할 것
+  const late=D.checked?(new Date(D.now)-new Date(D.checked))/6e4:99,bad=D.works.filter(w=>w.bad),F=D.open.filter(x=>x.state==='fail');
+  $('alert').innerHTML=(late>10?`<div class="box"><h2>서버가 알림을 확인하지 않고 있습니다</h2>마지막 확인 ${at(D.checked,'없음')} — 이 화면의 도착 표시가 늦을 수 있습니다.</div>`:'')
+    +(D.stuck>0?`<div class="box"><h2>알림 ${D.stuck}통이 서버에서 나가지 못하고 기다리고 있습니다</h2>발송기를 자동으로 다시 켰습니다. 30분이 지나도 그대로면 관리자에게 알려 주세요.</div>`:'')
+    +(D.open.length?`<div class="box"><h2>전달되지 않은 알림 ${D.open.length}건 ${F.length?'<button class="s sub" data-seen>모두 확인함</button>':''}</h2>${D.open.map(x=>row(x,true)).join('')}</div>`:'')
+    +(bad.length?`<div class="box"><h2>멈춘 예약 작업 ${bad.length}건</h2>${bad.map(work).join('')}</div>`:'');
+  const T={rows:'발송 기록',kinds:'종류별 마지막 도착',rules:'화면 알림 켜기·끄기',works:'예약 작업'};
+  $('tabs').innerHTML=Object.entries(T).map(([a,b])=>`<button role="tab" data-tab="${a}" aria-selected="${a===tab}">${b}</button>`).join('');
+  $('list').innerHTML=VIEW[tab]();
+}
+const work=w=>`<div class="r"><div class="m"><b>${esc(w.nm)}</b>${w.nm!==w.name?`<small>${esc(w.name)}</small>`:''}${w.fails?`<small class="bad">${esc(w.why||'실패')}${w.fail?' · '+at(w.fail):''}${w.fails>1?' · '+w.fails+'번 이어짐':''}</small>`:''}</div>
+  <div class="e"><span class="tag ${w.fails?(w.bad?'ng':'w'):'ok'}">${w.fails?'실패':'정상'}</span><small>마지막 성공 ${at(w.ok,'기록 없음')}</small></div></div>`;
+const VIEW={
+  rows(){const L=D.rows.filter(x=>hit(x.title,x.nm,x.msg,x.topic,x.who,x.why));return L.map(x=>row(x)).join('')||none('해당하는 알림이 없습니다.'+(D.since?' (기록 시작 '+at(D.since)+')':''))},
+  kinds(){
+    const L=D.kinds.filter(x=>x.last&&hit(x.nm,x.src,x.topic)),no=[...new Set(D.kinds.filter(x=>!x.last&&hit(x.nm,x.src)).map(x=>x.nm))].filter(n=>!D.kinds.some(x=>x.last&&x.nm===n)).sort((a,b)=>a.localeCompare(b,'ko'));
+    return (L.map(x=>`<div class="r"><div class="m"><b>${esc(x.nm)}</b><small>${esc([VIA[x.via],x.topic&&'방 '+x.topic,'30일 '+x.n30+'통'].filter(Boolean).join(' · '))}${x.f30?` · <span class="bad">실패 ${x.f30}통</span>`:''}</small></div>
+      <div class="e"><span class="tag ${x.ok?'ok':x.st==='hold'?'':'w'}">${x.ok?'도착 '+at(x.ok):x.st==='hold'?'꺼 둔 방':'도착 기록 없음'}</span></div></div>`).join('')||none('아직 기록이 없습니다.'))
+      +(no.length?`<div class="none"><b>기록을 시작한 뒤 보낸 적이 없는 알림 ${no.length}가지</b><br>${esc(no.join(' · '))}<br>보낼 일이 없었으면 정상입니다.</div>`:'')},
+  rules(){return `<div class="none">끄면 화면이 보낸 알림을 서버가 받아 기록만 하고 방에는 보내지 않습니다. 새 방은 처음 보낼 때 여기에 나타나며 켜진 상태입니다.</div>`
+    +D.rules.filter(x=>hit(x.nm,x.topic,x.note)).map(x=>`<div class="r"><div class="m"><b>${esc(x.nm)}</b><small>${esc([x.note,'방 '+x.topic,x.n30?'30일 '+x.n30+'통':''].filter(Boolean).join(' · '))}</small>${x.by_?`<small>${at(x.at)} ${esc(x.by_)} ${x.on_?'켬':'끔'}</small>`:''}</div>
+    <div class="e"><button class="sw" role="switch" aria-checked="${x.on_}" aria-label="${esc(x.nm+' '+x.topic)}" data-rule="${esc(x.page)}" data-topic="${esc(x.topic)}">${x.on_?'켜짐':'꺼짐'}</button></div></div>`).join('')},
+  works(){return D.works.filter(x=>hit(x.nm,x.name,x.why)).map(work).join('')||none('아직 기록이 없습니다. 예약 작업이 돌 때마다 쌓입니다.')}
+};
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-again],[data-seen],[data-rule],[data-tab],[data-row]');if(!b)return;const d=b.dataset;
+  if(d.tab){tab=d.tab;return draw()}
+  if(d.row){if(String(getSelection()))return;open=open===+d.row?null:+d.row;return draw()}
+  if(!me()){$('msg').textContent='포털에서 로그인한 뒤 누를 수 있습니다.';return}
+  b.disabled=true;let m='';
+  try{
+    if(d.again)m=await rpc('ntfy_again',{p_id:+d.again,p_by:me()})?'다시 보냈습니다. 도착 여부는 잠시 뒤 표시됩니다.':'다시 보낼 수 없는 알림입니다.';
+    else if(d.rule){const on=b.getAttribute('aria-checked')!=='true';await rpc('ntfy_rule_set',{p_page:d.rule,p_topic:d.topic,p_on:on,p_by:me()});m=`「${d.topic}」 방 알림을 ${on?'켰':'껐'}습니다.`}
+    else{if(!confirm('실패한 알림을 모두 확인한 것으로 표시할까요?\n기록은 남고, 포털 표시와 품질 방 안내가 멈춥니다.')){b.disabled=false;return}m=(await rpc('ntfy_seen',{p_by:me()}))+'건을 확인했습니다.'}
+    if(d.again)await new Promise(r=>setTimeout(r,2500));
+    await load(true);
+  }catch(x){m='저장하지 못했습니다: '+x.message;b.disabled=false}
+  $('msg').textContent=m;
+});
+$('from').value=$('to').value=today();
+$('q').value=new URLSearchParams(location.search).get('q')||'';
+load();setInterval(()=>{if(!document.hidden&&!open&&$('to').value===today())load(true)},60000);
+</script>
+</body>
+</html>

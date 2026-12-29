@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>출하관리 체크시트 v2.0</title>
+<title>출하관리 체크시트 v2.2</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap">
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
@@ -133,7 +133,7 @@ input[type=radio]:checked + .okng-btn[for$=_ng] { background: var(--ng); color: 
 <body>
 
 <div class="hdr">
-  <h1>📦 출하관리 Check Sheet v2.0</h1>
+  <h1>📦 출하관리 Check Sheet v2.2</h1>
   <p>품질팀 · 출하검사 일상점검 <span id="hdrUserBadge" class="user-badge" style="display:none"></span></p>
 </div>
 
@@ -237,19 +237,6 @@ input[type=radio]:checked + .okng-btn[for$=_ng] { background: var(--ng); color: 
     </div>
   </div>
 
-  <!-- 텔레그램 -->
-  <div class="card">
-    <div class="card-title">📱 텔레그램 알림 (NG 발생 시)</div>
-    <div class="field">
-      <label class="field-label">Bot Token (선택)</label>
-      <input type="text" id="cfgTgBot" placeholder="비워두면 기본 봇 사용">
-    </div>
-    <div class="field" style="margin-bottom:0">
-      <label class="field-label">수신자 Chat ID (콤마 구분)</label>
-      <input type="text" id="cfgTgUsers" placeholder="예: 123456789,987654321">
-    </div>
-  </div>
-
   <!-- 점검 항목 편집 -->
   <div class="card">
     <div class="card-title">✅ 점검 항목 편집</div>
@@ -314,7 +301,7 @@ GRANT USAGE, SELECT ON SEQUENCE shipping_check_id_seq TO anon, authenticated;</p
   <!-- 통합 저장 -->
   <div class="card" style="position:sticky;bottom:8px;background:var(--surface);border:2px solid var(--accent);box-shadow:0 4px 14px rgba(6,182,212,.3)">
     <div class="section-info" style="margin-bottom:10px">
-      • 점검 항목 · 검사실/라인 · 텔레그램 알림 설정을 저장합니다.<br>
+      • 점검 항목 · 검사실/라인 설정을 저장합니다.<br>
       • 점검항목/검사실은 <b>Supabase에 동기화</b>되어 모든 디바이스·사용자가 동일한 설정을 사용합니다.
     </div>
     <button class="btn-primary" onclick="saveAllSettings()" style="font-size:16px">💾 모든 설정 저장</button>
@@ -375,7 +362,6 @@ const DEFAULT_ITEMS = [
   {key:'defect_match',no:11, label:'불량현물',   std:'불량현물 수량과 불량데이터 수량 일치',                              method:'육안'}
 ];
 const DEFAULT_LINES = ['SKF A실','SKF B실','일진 A실','일진 B실','공통'];
-const DEFAULT_TG_BOT = '8367539669:AAFzZeMULV8B4adNROtENsUc6wr0MvLpSi0';
 const DEFAULT_SB_URL = 'https://omngtyewdaqpphnzeate.supabase.co';
 const DEFAULT_SB_KEY = 'sb_publishable_9j2YkkL-7ul1TrhH-NjVdQ_vWDG2-1D';
 const METHODS = ['육안','실시','입력','착용','측정','확인'];
@@ -393,8 +379,6 @@ function getSettings() { try { return JSON.parse(localStorage.getItem(LS_KEY) ||
 function setSettings(s) { localStorage.setItem(LS_KEY, JSON.stringify(s)); }
 function getSbUrl() { return getSettings().sb_url || DEFAULT_SB_URL; }
 function getSbKey() { return getSettings().sb_key || DEFAULT_SB_KEY; }
-function getTgBot() { return getSettings().tg_bot || DEFAULT_TG_BOT; }
-function getTgUsers() { try { return JSON.parse(getSettings().tg_users || '[]'); } catch(e) { return []; } }
 function isConfigured() { return !!(getSbUrl() && getSbKey()); }
 
 function loadItems() {
@@ -688,7 +672,6 @@ async function saveCheck() {
 
   try {
     await sbInsert('shipping_check', row);
-    if (ngCount > 0) sendTelegramAlert(date, time, line, inspector, ngCount, results);
     toast('✅ ' + judgement + ' (NG ' + ngCount + ') · 저장 완료', 'success');
     setTimeout(() => {
       resetForm();
@@ -720,29 +703,6 @@ function resetForm() {
   _itemPhotos = {};
   setKstNow();
   updateProgress();
-}
-
-// ============ 텔레그램 ============
-function sendTelegramAlert(date, time, line, inspector, ngCount, results) {
-  const bot = getTgBot();
-  const users = getTgUsers();
-  if (!bot || users.length === 0) return;
-
-  const ngList = _items.filter(it => results[it.key] === 'NG')
-                     .map((it, i) => '• ' + (_items.indexOf(it) + 1) + '. ' + it.label).join('\n');
-  const msg = '⚠️ 출하검사 NG 발생\n\n' +
-              '📅 ' + date + ' ' + time + ' (KST)\n' +
-              '🏭 ' + line + '\n' +
-              '👤 ' + inspector + '\n' +
-              '❌ NG ' + ngCount + '건\n\n' + ngList;
-
-  users.forEach(uid => {
-    fetch('https://api.telegram.org/bot' + bot + '/sendMessage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: uid, text: msg })
-    }).catch(e => console.log('TG 전송 실패:', e));
-  });
 }
 
 // ============ 이력 조회 ============
@@ -973,21 +933,14 @@ async function saveAllSettings() {
   persistItems();
   persistLines();
 
-  // 3. 텔레그램 설정 저장
-  const s = getSettings();
-  s.tg_bot = document.getElementById('cfgTgBot').value.trim();
-  const usersStr = document.getElementById('cfgTgUsers').value.trim();
-  s.tg_users = usersStr ? JSON.stringify(usersStr.split(',').map(x => x.trim()).filter(x => x)) : '[]';
-  setSettings(s);
-
-  // 4. UI 즉시 반영
+  // 3. UI 즉시 반영
   renderItemEditor();
   renderLineList();
   fillLineSelects();
   renderRefPhotoList();
   renderCheckItems();
 
-  // 5. Supabase 동기화 (다른 디바이스/사용자와 공유)
+  // 4. Supabase 동기화 (다른 디바이스/사용자와 공유)
   if (!isConfigured()) {
     toast('💾 로컬 저장됨 (Supabase 미설정 · 서버 동기화 안됨)', 'success');
     return;
@@ -1102,13 +1055,6 @@ function loadSettingsToUI() {
   // Supabase는 항상 현재 적용 중인 값 표시 (저장값 또는 기본값) — 비번 마스킹됨
   document.getElementById('cfgSbUrl').value = getSbUrl();
   document.getElementById('cfgSbKey').value = getSbKey();
-  // 텔레그램
-  const s = getSettings();
-  document.getElementById('cfgTgBot').value = s.tg_bot || '';
-  try {
-    const users = JSON.parse(s.tg_users || '[]');
-    document.getElementById('cfgTgUsers').value = users.join(',');
-  } catch(e) {}
 }
 
 // ============ 탭 전환 ============

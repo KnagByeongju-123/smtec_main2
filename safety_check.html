@@ -278,9 +278,9 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--text
     <div class="card-title">📨 텔레그램 알림</div>
     <div class="fg">
       <label class="fl">Bot Token</label>
-      <input type="text" id="tgBotTokenDisplay" readonly value="••••••••••:•••••••••••••••••••••" style="background:var(--bg);color:var(--text3);border:1.5px solid var(--border);border-radius:8px;padding:9px;font-size:13px;letter-spacing:1px">
+      <input type="text" id="tgBotTokenDisplay" readonly value="🔒 서버에만 보관" style="background:var(--bg);color:var(--text3);border:1.5px solid var(--border);border-radius:8px;padding:9px;font-size:13px;letter-spacing:1px">
     </div>
-    <div style="font-size:11px;color:var(--text3);margin-bottom:8px;padding:6px 8px;background:rgba(88,101,242,.08);border-radius:6px">💡 Bot Token은 서버에 저장됨 (마스터 → safety_telegram)</div>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:8px;padding:6px 8px;background:rgba(88,101,242,.08);border-radius:6px">💡 봇 토큰은 서버에만 있습니다. 여기에는 받는 사람만 등록합니다</div>
     <div style="border:1.5px solid var(--border);border-radius:8px;padding:10px;margin-bottom:8px">
       <div style="font-size:12px;font-weight:700;color:#ef4444;margin-bottom:8px">🚨 NG발생시
         <label style="margin-left:8px;font-weight:500;color:var(--text2)"><input type="checkbox" id="tgNGOn" checked style="width:14px;height:14px;accent-color:var(--accent);vertical-align:middle"> 활성</label>
@@ -583,7 +583,7 @@ function yearOpen(mk,zone){
 // ===== 날짜/시간 =====
 function setDateTimeNow(){
   const now=new Date();
-  document.getElementById('checkDate').value=now.toISOString().split('T')[0];
+  document.getElementById('checkDate').value=new Date(+now+324e5).toISOString().split('T')[0];
   document.getElementById('checkTime').value=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
 }
 
@@ -987,20 +987,17 @@ async function submitCheck(){
 }
 
 // ===== 알림 발송 (텔레그램 + 디스코드 — 마스터 common_code 기반) =====
-let _safetyTgBot='',_safetyTgUsers=[],_safetyDiscordUrls=[];
-
-function decodeTgToken(enc){const key='smtec';const d=atob(enc);let r='';for(let i=0;i<d.length;i++)r+=String.fromCharCode(d.charCodeAt(i)^key.charCodeAt(i%key.length));return r}
+let _safetyTgUsers=[],_safetyDiscordUrls=[];
 
 async function loadNotifyConfig(){
   if(!isConfigured())return;
-  // 1) safety_telegram (sort_order=0: Bot Token(XOR), 나머지: 이름:ChatID)
+  // 1) safety_telegram (이름:ChatID) — 봇 토큰은 서버 중계(tg-relay)에만 있다
   try{
     const data=await sbSelect('common_code',{code_group:'eq.safety_telegram'},'sort_order.asc',50);
     if(data&&data.length){
       data.forEach(r=>{
         const v=String(r.code_value||'').trim();
-        if(r.sort_order===0){try{_safetyTgBot=decodeTgToken(v)}catch(e){_safetyTgBot=v}}
-        else if(v){
+        if(v&&r.sort_order!==0){
           const parts=v.split(':');
           if(parts.length>=2)_safetyTgUsers.push({name:parts[0],chat_id:parts.slice(1).join(':')});
           else _safetyTgUsers.push({name:'수신자'+r.sort_order,chat_id:v});
@@ -1009,10 +1006,10 @@ async function loadNotifyConfig(){
     }
   }catch(e){}
   // fallback: 기존 telegram code_group
-  if(!_safetyTgBot||!_safetyTgUsers.length){
+  if(!_safetyTgUsers.length){
     try{
       const data=await sbSelect('common_code',{code_group:'eq.telegram'},'sort_order.asc',20);
-      if(data&&data.length)data.forEach(r=>{const v=String(r.code_value||'').trim();if(r.sort_order===0&&!_safetyTgBot){try{_safetyTgBot=decodeTgToken(v)}catch(e){_safetyTgBot=v}}else if(v&&!_safetyTgUsers.find(u=>u.chat_id===v))_safetyTgUsers.push({name:r.note||'수신자'+r.sort_order,chat_id:v})});
+      if(data&&data.length)data.forEach(r=>{const v=String(r.code_value||'').trim();if(v&&r.sort_order!==0&&!_safetyTgUsers.find(u=>u.chat_id===v))_safetyTgUsers.push({name:r.note||'수신자'+r.sort_order,chat_id:v})});
     }catch(e){}
   }
   // 2) safety_discord
@@ -1024,7 +1021,7 @@ async function loadNotifyConfig(){
 
 async function sendNotify(row,details,items){
   // 로드 안됐으면 로드
-  if(!_safetyTgBot&&!_safetyTgUsers.length&&!_safetyDiscordUrls.length)await loadNotifyConfig();
+  if(!_safetyTgUsers.length&&!_safetyDiscordUrls.length)await loadNotifyConfig();
 
   const checks=items.map(item=>{const d=details[item.name];return(d.status==='NG'?'❌':'✅')+' '+item.name+': '+d.status+(d.note?' ('+d.note+')':'')}).join('\n');
   const status=row.ng_count?'⚠️ 이상발생 '+row.ng_count+'건':'✅ 전체 이상없음';
@@ -1035,9 +1032,9 @@ async function sendNotify(row,details,items){
   items.forEach(item=>{const d=details[item.name];if(d.status==='NG'&&d.photos&&d.photos.length){d.photos.forEach(url=>{if(url.startsWith('http'))ngPhotos.push({item:item.name,url})})}});
 
   // 1) 텔레그램 발송
-  if(_safetyTgBot&&_safetyTgUsers.length){
-    for(const u of _safetyTgUsers){try{await fetch(`https://api.telegram.org/bot${_safetyTgBot}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:msg})})}catch(e){}}
-    if(ngPhotos.length){for(const u of _safetyTgUsers){for(const p of ngPhotos){try{await fetch(`https://api.telegram.org/bot${_safetyTgBot}/sendPhoto`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,photo:p.url,caption:`⚠️ 지적사항\n📍 ${row.zone}\n❌ ${p.item}`})})}catch(e){}}}}
+  if(_safetyTgUsers.length){
+    for(const u of _safetyTgUsers){try{await fetch(`https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendMessage?p=safety_check`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:msg})})}catch(e){}}
+    if(ngPhotos.length){for(const u of _safetyTgUsers){for(const p of ngPhotos){try{await fetch(`https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendPhoto?p=safety_check`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,photo:p.url,caption:`⚠️ 지적사항\n📍 ${row.zone}\n❌ ${p.item}`})})}catch(e){}}}}
   }
 
   // 2) 디스코드 발송
@@ -1071,8 +1068,8 @@ function loadSettingsUI(){
   loadNtfyRulesFromServer();
   checkConn();
   const today=new Date();const monthAgo=new Date(today);monthAgo.setMonth(monthAgo.getMonth()-1);
-  if(!document.getElementById('histEnd').value)document.getElementById('histEnd').value=today.toISOString().split('T')[0];
-  if(!document.getElementById('histStart').value)document.getElementById('histStart').value=monthAgo.toISOString().split('T')[0];
+  if(!document.getElementById('histEnd').value)document.getElementById('histEnd').value=new Date(+today+324e5).toISOString().split('T')[0];
+  if(!document.getElementById('histStart').value)document.getElementById('histStart').value=new Date(+monthAgo+324e5).toISOString().split('T')[0];
 }
 
 // ntfy 알림
@@ -1128,12 +1125,11 @@ function addHook(cid){
 
 async function testNotify(){
   const st=document.getElementById('tgTestResult');
-  if(!_safetyTgBot||!_safetyTgUsers.length){await loadNotifyConfig()}
-  if(!_safetyTgBot){st.textContent='❌ Bot Token 없음';st.style.color='#ef4444';return}
+  if(!_safetyTgUsers.length){await loadNotifyConfig()}
   if(!_safetyTgUsers.length){st.textContent='❌ 수신자 없음';st.style.color='#ef4444';return}
-  st.textContent='전송 중...';st.style.color='var(--accent)';let ok=0;
-  for(const u of _safetyTgUsers){try{const r=await fetch(`https://api.telegram.org/bot${_safetyTgBot}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:`⚠️ 안전점검 텔레그램 테스트\n수신자: ${u.name}\n시간: ${new Date().toLocaleString()}`})});const d=await r.json();if(d.ok)ok++}catch(e){}}
-  st.textContent='텔레그램: '+ok+'/'+_safetyTgUsers.length+'명 성공';st.style.color=ok?'#22c55e':'#ef4444';
+  st.textContent='전송 중...';st.style.color='var(--accent)';let ok=0,why='';
+  for(const u of _safetyTgUsers){try{const r=await fetch(`https://omngtyewdaqpphnzeate.supabase.co/functions/v1/tg-relay/sendMessage?p=safety_check`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:u.chat_id,text:`⚠️ 안전점검 텔레그램 테스트\n수신자: ${u.name}\n시간: ${new Date().toLocaleString()}`})});const d=await r.json();if(d.ok)ok++;else why=d.description}catch(e){why='서버 연결 실패'}}
+  st.textContent='텔레그램: '+ok+'/'+_safetyTgUsers.length+'명 성공'+(why?' · '+why:'');st.style.color=ok?'#22c55e':'#ef4444';
 }
 
 async function testDiscord(){
@@ -1220,7 +1216,7 @@ async function checkConn(){
   el.innerHTML='확인 중...';
   let sbOk=false;
   try{const r=await fetch(`${_SB_URL}/rest/v1/safety_check?select=id&limit=1`,{headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY}});sbOk=r.ok}catch(e){}
-  const tgOk=!!(_safetyTgBot&&_safetyTgUsers.length);
+  const tgOk=!!_safetyTgUsers.length;
   const dcOk=!!_safetyDiscordUrls.length;
   el.innerHTML=`${sbOk?'🟢':'🔴'} Supabase: ${sbOk?'연결 정상':'연결 실패'}<br>${tgOk?'🟢':'🔴'} 텔레그램: ${tgOk?_safetyTgUsers.length+'명 수신자':'미설정'}<br>${dcOk?'🟢':'🔴'} 디스코드: ${dcOk?_safetyDiscordUrls.length+'개 Webhook':'미설정'}`;
 }
@@ -1413,7 +1409,7 @@ async function saveAction(status){
   const by=(customBy.style.display!=='none'&&customBy.value.trim())?customBy.value.trim():(selBy.value==='__custom__'?'':selBy.value);
   if(!content){showToast('조치 내용을 입력하세요');return}
   if(!by){showToast('조치자를 입력하세요');return}
-  const actionDate=new Date().toISOString().split('T')[0];
+  const actionDate=new Date(Date.now()+324e5).toISOString().split('T')[0];
   try{
     const u=getSbUrl(),k=getSbKey();
     const res=await fetch(u+'/rest/v1/safety_check?id=eq.'+r.id,{

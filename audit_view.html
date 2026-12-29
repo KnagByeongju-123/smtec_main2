@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>접속·수정·인쇄 기록 조회</title>
+<title>접속·수정·인쇄·삭제 기록 조회 v1.2</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:'Malgun Gothic',sans-serif;background:#f4f6f9;color:#1b1f2a;font-size:13px}
@@ -22,10 +22,18 @@ th{background:#eef2fa;position:sticky;top:0}
 td.k{font-weight:700;white-space:nowrap}
 .k.print{color:#c0392b}.k.edit{color:#b7791f}.k.open{color:#1b3a8c}.k.login{color:#2c7a3f}
 td.d{font-family:Consolas,monospace;font-size:11px;color:#444;max-width:420px;word-break:break-all}
+#arc{padding:6px 16px 0;font-size:12px;color:#555}
+#arc.bad{color:#b3261e;font-weight:700}
+#delTb td.c{max-width:640px;word-break:break-all}
+#delTb details{margin-top:3px;color:#444;font-size:12px}
+#delTb summary{cursor:pointer;color:#1b3a8c}
+#delTb button{padding:5px 11px;border:0;border-radius:5px;background:#2c7a3f;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap}
+#delTb button.one{background:#e3e8f0;color:#1b1f2a;font-weight:400;padding:2px 8px;margin-left:6px}
+#delTb tr.back td{color:#8a93a3}
 </style>
 </head>
 <body>
-<header>접속·수정·인쇄 기록 조회</header>
+<header>접속·수정·인쇄·삭제 기록 조회</header>
 <div class="bar">
   <label>관리자 PIN<input id="pin" type="password" inputmode="numeric" maxlength="8" style="width:90px"></label>
   <label>시작일<input id="from" type="date"></label>
@@ -36,20 +44,23 @@ td.d{font-family:Consolas,monospace;font-size:11px;color:#444;max-width:420px;wo
   <label>화면<input id="page" style="width:130px" placeholder="예: defect"></label>
   <label>건수<select id="limit"><option>300</option><option>1000</option><option>2000</option></select></label>
   <button id="go">조회</button>
+  <button id="del">지운 기록</button>
   <button id="csv" class="sub">CSV 저장</button>
   <button id="bk" class="sub">일일 백업 파일</button>
 </div>
+<div id="arc"></div>
 <div id="msg">관리자 PIN 을 입력하고 조회하세요. (기록은 수정·삭제할 수 없습니다)</div>
 <div id="bkWrap" class="wrap" style="display:none;margin-bottom:12px"><table><thead><tr><th>백업 파일 (매일 00:10 전날분 자동 저장)</th><th>크기</th><th>저장 시각</th><th>내려받기 (1시간 유효)</th></tr></thead><tbody id="bkTb"></tbody></table></div>
-<div class="wrap"><table><thead><tr><th>일시</th><th>구분</th><th>사용자</th><th>부서</th><th>PC</th><th>기기</th><th>IP</th><th>화면</th><th>내용</th></tr></thead><tbody id="tb"></tbody></table></div>
+<div id="delWrap" class="wrap" style="display:none"><table><thead><tr><th>지운 때</th><th>사용자</th><th>화면</th><th>IP</th><th>지운 내용</th><th>되살리기</th></tr></thead><tbody id="delTb"></tbody></table></div>
+<div id="logWrap" class="wrap"><table><thead><tr><th>일시</th><th>구분</th><th>사용자</th><th>부서</th><th>PC</th><th>기기</th><th>IP</th><th>화면</th><th>내용</th></tr></thead><tbody id="tb"></tbody></table></div>
 <script>
 const URL_ = 'https://omngtyewdaqpphnzeate.supabase.co/functions/v1/audit-log';
 const KIND = { open: '접속', edit: '수정', print: '인쇄', login: '로그인', logout: '로그아웃' };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let rows = [];
-const today = new Date(); const ymd = (d) => d.toISOString().slice(0, 10);
-$('to').value = ymd(today); $('from').value = ymd(new Date(today - 7 * 864e5));
+const ymd = (ms) => new Date(ms + 324e5).toISOString().slice(0, 10);   // 한국 날짜 (오전 9시 전에도 오늘)
+$('to').value = ymd(Date.now()); $('from').value = ymd(Date.now() - 7 * 864e5);
 
 function detailText(r) {
   const d = r.detail || {};
@@ -58,6 +69,7 @@ function detailText(r) {
   return r.doc || '';
 }
 async function load() {
+  $('delWrap').style.display = 'none'; $('logWrap').style.display = ''; dels = [];
   $('msg').textContent = '조회 중…';
   const to = $('to').value ? new Date(new Date($('to').value).getTime() + 864e5).toISOString().slice(0, 10) : '';
   const r = await fetch(URL_, { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -79,14 +91,84 @@ $('bk').onclick = async () => {
   $('bkWrap').style.display = '';
   $('bkTb').innerHTML = j.files.length ? j.files.map((f) => `<tr><td>${esc(f.path)}</td><td>${f.size ? (f.size / 1024).toFixed(1) + ' KB' : '-'}</td><td>${f.updated ? new Date(f.updated).toLocaleString('ko-KR') : '-'}</td><td>${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${f.path.endsWith('.csv') ? '엑셀(CSV)' : 'JSON'} 받기</a>` : '-'}</td></tr>`).join('') : '<tr><td colspan="4">백업 파일이 없습니다</td></tr>';
 };
-$('csv').onclick = () => {
-  if (!rows.length) return;
-  const head = ['일시', '구분', '사용자', 'ID', '부서', 'PC', '기기', 'IP', '화면', '파일', '내용'];
-  const q = (s) => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
-  const lines = rows.map((x) => [new Date(x.at).toLocaleString('ko-KR'), KIND[x.kind] || x.kind, x.user_name, x.user_id, x.dept, x.device, x.client, x.ip, x.title, x.page, detailText(x)].map(q).join(','));
-  const blob = new Blob(['﻿' + [head.join(','), ...lines].join('\r\n')], { type: 'text/csv' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `audit_log_${$('from').value}_${$('to').value}.csv`; a.click();
+// ---------- 지운 기록 · 되살리기 · 월 보관본 (서버 record-keep) ----------
+let dels = [];
+const TN = { andon_msg: '안돈 메시지', board_image: '불량 기판 사진', board_post: '수정요청 게시글', box_unit: '박스당 수량', car_maint_records: '차량 정비', car_outside_records: '차량 외근', car_places: '차량 행선지', car_settings: '차량 설정', car_vehicles: '차량', checkout_log: '반출·반입', common_code: '공통코드·알림설정', defect_history: '불량 이력', defect_model: '불량 기종', defect_type: '불량 유형', defect_zone: '불량 구역', dim_customer: '치수관리 고객사', doc_dept: '열람확인 부서', doc_register: '열람확인 문서', doc_view_log: '문서 열람', employees: '사원', env_device: '환경 측정기', feeder_setting: '피더 설정', fire_check: '소방점검', general_model_tj: '일반 기종', illuminance_check: '조도 측정', improvement_logs: '개선활동', inspection_certs: '소재 성적서', iqc_inspections: '수입검사', kpi_corrective_action: 'KPI 시정조치', kpi_master: 'KPI 항목', kpi_process: 'KPI 프로세스', kpi_record: 'KPI 실적', kv_store: '앱 저장내용(금형수리·4M·생산일보)', leave_requests: '연차·휴가 신청', load_monitor_check: '로드모니터 점검', machine_master_tj: '설비 마스터', machining_model_tj: '가공 기종', mask_dispose_history: '예비품 폐기', mask_move_history: '예비품 이동', mask_register: '예비품', material_cert: '소재 검사증명', material_log: '소재 관리대장', material_master_tj: '소재 마스터', meeting: '회의록', meeting_setting: '회의록 설정', mes_check_log: 'MES 점검·이력', model_item_map: '기종-품번 연결', mold_info: '금형', mold_log: '금형 부품 이력', mold_part: '금형 부품', mold_pm_cycle: '금형 예방점검 주기', move_history_tj: '이동·출하 이력', overtime_reports: '연장근무 보고', p_check_approval_route: '점검표 결재선', p_check_template: '점검표 양식', p_machine_check: '생산설비 일상점검', p_mold_check: '금형 일상점검', p_monthly_approval_log: '월말결재 기록', p_monthly_report: '월말결재 문서', part_hierarchy: '품번 상하위', part_mapping: '품번 연결', press_inventory_history: '재고 이력', press_inventory_items: '재고 품목', press_inventory_reports: '재고 보고서', process_link: '공정 연결', production_close: '생산마감', qc_active_session: '검사 진행상태', qc_daily_report: '검사 작업일보', qc_drawing_history: '도면 이력', qc_input_order: '입력 순서', qc_instrument_history: '계측기 이력', qc_instrument_uncertainty: '계측기 불확도', qc_inventory: '잔량 혼입 방지', qc_machine_check: '검사기 일상점검', qc_machining_inspection: '가공검사', qc_machining_measurement: '가공검사 측정값', qc_measure_log: '측정기 일상점검', qc_mes_item_map: '검사-MES 품번 연결', qc_part: '검사 품번', qc_part_3d: '3D 도면', qc_part_alias: '품번 별칭', qc_part_spec: '검사 규격', qc_reason: '사유 목록', qc_shipping_inspection: '공정·출하검사', qc_shipping_measurement: '공정·출하검사 측정값', raceway_delivery_hist: '레이스웨이 납품', raceway_logistics: '레이스웨이 물류비', raceway_materials: '레이스웨이 소재', raceway_moves: '레이스웨이 이동', raceway_orders: '레이스웨이 수주', raceway_parts: '레이스웨이 품번', raceway_plans: '레이스웨이 계획', raceway_settings: '레이스웨이 설정', raceway_shipments: '레이스웨이 출하', raw_material_receipt: '소재입고', safety_check: '안전점검', safety_education_log: '안전교육', shipment_history: '출하 이력', shipment_work: '출하 작업', special_defect_approval_log: '특별불량 결재', special_defect_reports: '특별불량 보고서', stock_item: '재고 품목', stock_ledger: '재고 수불', twin_line: '트윈팩토리 선', twin_machine: '트윈팩토리 설비 위치', twin_meas_map: '트윈팩토리 측정 품번', user_pin: '사용자 PIN', virtual_raw_usage: '소재 사용', virtual_work_order: '작업지시', warp_measure: '평면도 측정', wash_machine_check: '세척기 일상점검', wash_machine_repair: '세척기 수리' };
+const tn = (t) => TN[t] || t;
+const when = (t) => new Date(t).toLocaleString('ko-KR');
+const keep = (b) => fetch('https://omngtyewdaqpphnzeate.supabase.co/functions/v1/record-keep', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })
+  .then((r) => r.json()).catch(() => ({ ok: false, error: '서버에 연결하지 못했습니다. 다시 눌러 주세요.' }));
+
+// 한 번 누른 삭제가 요청 여러 개로 나뉜 것(같은 사람·화면·IP, 3초 안)을 한 줄로 묶는다
+function group(list) {
+  const g = [];
+  list.forEach((r) => {
+    const p = g[g.length - 1], q = p && p[p.length - 1];
+    if (q && q.user === r.user && q.page === r.page && q.ip === r.ip && new Date(q.at) - new Date(r.at) < 3000) p.push(r); else g.push([r]);
+  });
+  return g;
+}
+// 기록 한 건 → 날짜·호기·품번·로트·이름·수량 순으로 알아볼 만한 값 7개
+const ORDER = [/date$|^ym$|^week$/, /^ho$|_ho$|machine|equip/, /part|item|^pn$|model|mold/, /lot|heat/, /name$|title|label|worker|inspector/, /qty|weight|result|judge|reason|note/];
+function brief(o) {
+  const ks = Object.keys(o).filter((k) => !/^id$|_id$|_at$|^sort_order$|^is_active$/.test(k) && o[k].length <= 60 && !/^(true|false)$/.test(o[k]));
+  const rank = (k) => { const i = ORDER.findIndex((x) => x.test(k)); return i < 0 ? 9 : i; };
+  const v = [...new Set(ks.sort((a, b) => rank(a) - rank(b)).map((k) => o[k]))].slice(0, 7);
+  return v.length ? v.join(' · ') : '번호 ' + (o.id || Object.values(o)[0] || '');
+}
+const full = (o) => Object.keys(o).map((k) => `${k}: ${o[k]}`).join(' · ');
+const names = (l) => { const m = new Map(); l.forEach((r) => r.tables.forEach((t) => m.set(t.t, (m.get(t.t) || 0) + t.n))); return [...m].map(([t, n]) => `${tn(t)} ${n}건`).join(', '); };
+const isBack = (r) => r.tables.every((t) => t.back >= t.n);
+
+async function loadDel() {
+  $('msg').textContent = '조회 중…';
+  const j = await keep({ act: 'list', pin: $('pin').value.trim(), from: $('from').value, to: $('to').value, user: $('user').value.trim(), limit: +$('limit').value });
+  $('bkWrap').style.display = $('logWrap').style.display = 'none'; $('delWrap').style.display = ''; rows = [];
+  if (!j.ok) { $('msg').textContent = j.error || '조회 실패'; dels = []; $('delTb').innerHTML = ''; return; }
+  const w = $('page').value.trim().toLowerCase();
+  dels = group(j.rows).filter((g) => !w || JSON.stringify([g, names(g)]).toLowerCase().includes(w));
+  $('msg').textContent = `지운 기록 ${dels.length}건 (조회자: ${j.admin}) · 출하 작업과 생산마감은 각 화면의 변경 이력에 남습니다`
+    + (j.unprotected.length ? ` · 새로 생긴 표 ${j.unprotected.length}개는 지운 내용이 남지 않습니다: ${j.unprotected.map(tn).join(', ')}` : '');
+  $('delTb').innerHTML = dels.map((g, i) => {
+    const all = g.every(isBack), some = g.find((r) => r.restored_at);
+    const ex = g.flatMap((r) => r.tables.flatMap((t) => t.ex.map((o) => ({ t: t.t, o }))));
+    const more = g.map((r, k) => (g.length > 1 ? `<div style="margin-top:6px"><b>${esc(names([r]))}</b>${isBack(r) ? ' 되살림' : `<button class="one" data-g="${i}" data-k="${k}">이것만 되살리기</button>`}</div>` : '')
+      + r.tables.map((t) => t.ex.map((o) => `<div>[${esc(tn(t.t))}] ${esc(full(o))}</div>`).join('') + (t.n > t.ex.length ? `<div>… 외 ${t.n - t.ex.length}건</div>` : '')).join('')).join('');
+    return `<tr class="${all ? 'back' : ''}"><td>${when(g[g.length - 1].at)}</td><td>${esc(g[0].user || '(이름 없음)')}</td><td>${esc(g[0].page || '')}</td><td>${esc(g[0].ip)}</td>`
+      + `<td class="c"><b>${esc(names(g))}</b>${ex.slice(0, 3).map((e) => `<div>${esc(brief(e.o))}</div>`).join('')}<details><summary>자세히</summary>${more}</details></td>`
+      + `<td>${all ? `되살림<br><small>${when(some.restored_at)} ${esc(some.restored_by || '')}</small>` : `<button data-g="${i}">되살리기</button>`}</td></tr>`;
+  }).join('') || '<tr><td colspan="6">이 기간에 지운 기록이 없습니다</td></tr>';
+}
+$('del').onclick = loadDel;
+$('delTb').onclick = async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const g = dels[b.dataset.g], l = (b.dataset.k ? [g[b.dataset.k]] : g).filter((r) => !isBack(r));
+  if (!confirm(`${names(l)}을 지우기 전 그대로 되살립니다.\n지운 뒤에 같은 내용을 다시 저장했다면 두 번 들어갈 수 있으니 먼저 확인해 주세요.\n\n되살릴까요?`)) return;
+  b.disabled = true; $('msg').textContent = '되살리는 중…';
+  const j = await keep({ act: 'restore', pin: $('pin').value.trim(), tx: l.map((r) => r.tx) });
+  if (j.ok) await loadDel(); else b.disabled = false;
+  const m = j.ok ? `✅ ${j.n}건을 되살렸습니다` + (j.dup ? ` (같은 번호의 기록이 이미 있는 ${j.dup}건은 그대로 두었습니다)` : '') : '❌ ' + (j.error || '되살리지 못했습니다');
+  $('msg').textContent = m; alert(m);
 };
+keep({ act: 'status' }).then((j) => {
+  if (!j.ok) return;
+  const m = j.months[0], ym = ymd(Date.now()).slice(0, 7), late = !m || m.ym !== ym || m.saved < m.files;
+  $('arc').className = late ? 'bad' : '';
+  $('arc').textContent = !m ? '월 보관본: 아직 없습니다' : `월 보관본 ${m.ym} : 표 ${m.tables}개 ${(+m.rows || 0).toLocaleString()}건 · `
+    + (m.saved < m.files ? `저장 중 (파일 ${m.files}개 중 ${m.saved}개)` : `${when(m.at)} 저장 완료`) + (m.ym !== ym ? ` · ${ym} 보관본은 아직 없습니다` : '') + ` · 모두 ${j.months.length}개월치 보관`;
+});
+$('csv').onclick = () => {
+  if (dels.length) return saveCsv('deleted', ['지운 때', '사용자', '화면', 'IP', '지운 내용', '예시', '되살린 때', '되살린 사람'],
+    dels.map((g) => [when(g[g.length - 1].at), g[0].user, g[0].page, g[0].ip, names(g), g.flatMap((r) => r.tables.flatMap((t) => t.ex.map(brief))).join('\n'), g[0].restored_at ? when(g[0].restored_at) : '', g[0].restored_by]));
+  if (!rows.length) return;
+  saveCsv('audit_log', ['일시', '구분', '사용자', 'ID', '부서', 'PC', '기기', 'IP', '화면', '파일', '내용'],
+    rows.map((x) => [when(x.at), KIND[x.kind] || x.kind, x.user_name, x.user_id, x.dept, x.device, x.client, x.ip, x.title, x.page, detailText(x)]));
+};
+function saveCsv(name, head, lines) {
+  const q = (s) => '"' + String(s == null ? '' : s).replace(/"/g, '""') + '"';
+  const blob = new Blob(['﻿' + [head, ...lines.map((l) => l.map(q))].map((l) => l.join(',')).join('\r\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${name}_${$('from').value}_${$('to').value}.csv`; a.click();
+}
 </script>
 </body>
 </html>

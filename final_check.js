@@ -9,7 +9,7 @@
 //    ① qc_part_alias (별칭 → QC 품번)   ② 같은 품번
 //    ③ QC 품번이 출하 품번 + '-xx' (예: 1551-189 ↔ 1551-189-01)
 //    ④ 출하 품번이 QC 품번 + '-x'  (예: 1945-349-1 ↔ 1945-349 외철/내철, IW/OW-BDA-1106-2 ↔ IW-BDA-1106)
-//  생산 LOT = 생산일자 6자리(YYMMDD), 줄임 표기 '260831/0901'(월일) · '260620/23'(일) 도 읽는다
+//  생산 LOT = 생산일자 6자리(YYMMDD), 줄임 표기 '260831/0901'(월일) · '260620/23'(일) · '261230/0102'(해가 바뀜) 도 읽는다
 //  검사일이 LOT 일자 -1일 ~ +3일 사이면 그 LOT 검사로 본다
 // ============================================================
 (function (g) {
@@ -67,8 +67,9 @@
     const out = []; let yy = '', mm = '';
     String(lot || '').split(/[,\/\s]+/).map((s) => s.trim().replace(/-/g, '')).filter(Boolean).forEach((s) => {
       let d = '';
-      if (/^\d{6}$/.test(s)) d = s;
-      else if (/^\d{4}$/.test(s) && yy) d = yy + s;
+      if (/^\d{8}$/.test(s)) d = s.slice(2);
+      else if (/^\d{6}$/.test(s)) d = s;
+      else if (/^\d{4}$/.test(s) && yy) d = (+mm - +s.slice(0, 2) > 9 ? String(+yy + 1).padStart(2, '0') : yy) + s;   // 12월 다음에 1월이 오면 다음 해
       else if (/^\d{1,2}$/.test(s) && yy && mm) d = yy + mm + s.padStart(2, '0');
       const v = lotToDate(d); if (!v) return;
       yy = d.slice(0, 2); mm = d.slice(2, 4); out.push(v);
