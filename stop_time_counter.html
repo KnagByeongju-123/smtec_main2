@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>생산 카운터 v3.21</title>
+<title>생산 카운터 v3.22</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -1126,7 +1126,7 @@
 </head>
 <body>
 
-<h1>🕒 생산 카운터 v3.20</h1>
+<h1>🕒 생산 카운터 v3.22</h1>
 
 <!-- ★ Supabase 연동: 호기/작업자 + 작업시작/종료 -->
 <div class="work-header">
@@ -3484,6 +3484,18 @@ function renderProdInfo() {
   }
 }
 
+/* v3.22: 지금 걸린 코일을 지금까지 쓴 양(kg, 예상) — 오늘 시작 시각과 장착 시각 중 늦은 때부터 센다.
+   장착 중량이 코일 1개 기준이라, 하루 전체 예상 사용량을 빼면 새 코일을 걸자마자 '소진됨'이 된다.
+   정지는 언제 섰는지 기록이 없어, 시작 이후 정지한 비율만큼 덜어 낸다 */
+function coilUsedKg(att, kgPerMin, stopMs) {
+  const now = Date.now(), start = new Date(now);
+  start.setHours(0, workTime.startMin, 0, 0);
+  if (+start > now && workTime.endMin < workTime.startMin) start.setDate(start.getDate() - 1);   // 야간 근무: 어제 시작한 작업
+  const to = Math.min(now, +start + getPlannedMs());
+  const all = to - start, mine = to - Math.max(+start, new Date(att.attach_time).getTime() || 0);
+  return all > 0 && mine > 0 ? mine * Math.max(0, 1 - stopMs / all) / 60000 * kgPerMin : 0;
+}
+
 // 화면 갱신: 예측치 (실시간 - updateUI에서 호출)
 function renderPrediction() {
   const spm = prodInfo.spm || 0;
@@ -3514,8 +3526,9 @@ function renderPrediction() {
   document.getElementById('predUseKg').textContent =
     (spm > 0 && unitG > 0) ? useKg.toFixed(1) + ' kg' : '— kg';
 
-  // 코일 잔량
-  const coilKg = prodInfo.attachment ? parseFloat(prodInfo.attachment.attach_qty_kg || 0) : 0;
+  // 코일 잔량 = 장착한 코일 중량 - 앞서 생산일보에 기록한 사용량
+  const att = prodInfo.attachment;
+  const coilKg = att ? Math.max(0, (parseFloat(att.attach_qty_kg) || 0) - (Number(att.consumed_kg) || 0)) : 0;
   const coilEl = document.getElementById('predCoilKg');
   if (coilKg > 0) {
     coilEl.textContent = coilKg.toFixed(0) + ' kg';
@@ -3541,8 +3554,8 @@ function renderPrediction() {
     return;
   }
 
-  // 잔량 = 장착량 - 예상사용량 (현재 시점까지)
-  const remainKg = coilKg - useKg;
+  // 잔량 = 장착량 - 이 코일의 예상사용량 (현재 시점까지)
+  const remainKg = coilKg - coilUsedKg(att, kgPerMin, workableStopMs);
   const remainMin = remainKg / kgPerMin;
 
   if (remainMin <= 0) {
