@@ -6,6 +6,7 @@
 //              (종이·PDF 구분은 브라우저가 알려주지 않음 → 출력물 하단 표시로 추적)
 //              새 창(window.open)으로 만드는 인쇄 화면에도 같은 표시를 넣는다
 //   ④ 알림   : 화면이 ntfy.sh 로 보내는 알림을 서버로 넘겨 보내고, 못 가면 화면에 알린다 (기록: ntfy_status.html)
+//   ⑤ 이름   : 다른 주소의 앱(생산일보·재고현황 등)을 열 때 로그인한 이름을 넘겨 앱 변경이력에 남게 한다 (조회: app_change_view.html)
 //  사용자 : 포털(index.html) 로그인(localStorage 'esg_pin_auth') 을 그대로 쓰고,
 //           없으면 PIN 입력 (user_pin.pin_hash 대조). 로그인 없이는 인쇄 내용이 가려진다
 //  IP    : 기록 서버(Edge Function audit-log)가 요청 헤더에서 확인한다
@@ -88,7 +89,21 @@
       origFetch(AUDIT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
     } catch (_) {}
   }
-  window.tjAudit = { send, user, device };
+  // ---------- ⑤ 다른 주소의 앱에 이름 넘기기 ----------
+  //  로그인 정보는 주소마다 따로 저장돼 앱에서는 보이지 않는다 → 앱을 열 때 주소 끝(#tj=)에 실어 보내면 앱(app_who.js)이 받고 지운다
+  const APPS = /^https:\/\/kimsanggi85-del\.github\.io\/(?!TJ-IATF|ESG_smart)/;
+  function carry(url) {
+    if (!APPS.test(url)) return url;
+    let guest = false; try { guest = sessionStorage.getItem('ESG_GUEST') === '1'; } catch (_) {}
+    const u = guest ? null : user(), [base, hash] = String(url).split('#');
+    const tj = 'tj=' + (u ? btoa(unescape(encodeURIComponent(u.name))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '-');
+    return base + '#' + (hash || '').split('&').filter((x) => x && x.indexOf('tj=') !== 0).concat(tj).join('&');
+  }
+  ['pointerdown', 'click'].forEach((t) => document.addEventListener(t, (e) => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (a && APPS.test(a.href)) a.href = carry(a.href);
+  }, true));
+  window.tjAudit = { send, user, device, carry };
 
   // ---------- ② 수정 기록 (fetch 가로채기) ----------
   const edits = {};
@@ -99,7 +114,7 @@
   }
   // 출하 기록 테이블: 수정·삭제 요청에 작업자·화면을 실어 보내 DB(ship_change_log)가 변경 전 내용과 함께 남긴다
   // 지우기는 모든 표에 싣는다: DB(keep.deleted_rows)가 지운 내용을 작업자·화면과 함께 보관한다 (되살리기: audit_view.html)
-  const WHO_TABLES = ['shipment_history', 'shipment_work', 'move_history_tj'];
+  const WHO_TABLES = ['shipment_history', 'shipment_work', 'move_history_tj', 'rpc/app_change_add'];
   function withWho(url, init, method) {
     try {
       if (method !== 'PATCH' && method !== 'DELETE' && method !== 'POST' && method !== 'PUT') return init;
@@ -363,7 +378,8 @@
   // 새 창 인쇄: window.open 으로 연 같은 출처 창의 print() 와 Ctrl+P 를 잡는다
   const origOpen = window.open;
   window.open = function () {
-    const w = origOpen.apply(window, arguments);
+    const args = [].slice.call(arguments); args[0] = carry(args[0]);
+    const w = origOpen.apply(window, args);
     try {
       if (w) {
         const hook = () => {
