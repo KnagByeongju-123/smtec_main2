@@ -281,12 +281,14 @@
     const coilHeat = coil && lots.length >= coil ? lots[coil - 1] : (coilCount <= 1 ? (lots[0] || null) : null);
     const heat = coilHeat || c.heat_no;
 
+    const receiptDate = c.receipt_date || c.recv_date || '';
     const enc = encodeURIComponent;
     const heats = [...new Set([c.heat_no, coilHeat].filter(Boolean))].map(h => '"' + h.replace(/"/g, '') + '"').join(',');
-    const [ex, hist, onThis] = await Promise.all([
+    const [ex, hist, onThis, rcp] = await Promise.all([
       req('GET', `${T_EXCLUDED}?select=heat_no,reason&is_active=eq.true&heat_no=in.(${enc(heats)})`),
       req('GET', `${T_ATTACH}?select=id,cert_id,machine_code,status,heat_no&cert_id=eq.${c.id}`),
-      req('GET', `${T_ATTACH}?select=*&status=eq.attached&machine_code=eq.${enc(machineName)}&order=attach_time.desc`)
+      req('GET', `${T_ATTACH}?select=*&status=eq.attached&machine_code=eq.${enc(machineName)}&order=attach_time.desc`),
+      findReceipt(req, coilHeat || (coilCount <= 1 ? c.heat_no : null), parseFloat(c.thickness) || 0, parseFloat(c.width_mm) || 0, receiptDate)   // 이 코일의 입고 기록 (중량). 못 찾아도 장착은 된다
     ]);   // 조회 실패를 '이상 없음'으로 보지 않도록 여기서 오류로 멈춘다 (찍는 즉시 장착되므로)
     if (ex && ex.length) return { block: { title: '장착 불가 — 사용금지 HEAT', msg: `HEAT ${ex[0].heat_no || heat}\n사유: ${ex[0].reason || '-'}\n\n블랙리스트에 등록된 소재입니다. 품질팀에 연락하세요.` } };
 
@@ -314,7 +316,9 @@
     const mat = {
       cert_id: c.id, heat_no: heat, cert_heat: c.heat_no, coil_lot: coilHeat, lot_no: c.lot_no || c.lots_detail || '', supplier: c.supplier || '',
       material_type: c.material_type || '', thickness: parseFloat(c.thickness) || 0, width: parseFloat(c.width_mm) || 0,
-      receipt_kg: parseFloat(c.weight) || 0, receipt_date: c.receipt_date || c.recv_date || '',
+      receipt_kg: parseFloat(c.weight) || 0, receipt_date: receiptDate,   // 입고 전체 중량
+      // 찍은 코일 1개 중량. 코일이 여러 개인데 입고 기록을 못 찾으면 비워 둔다 (전체÷개수는 실제와 수백 kg 까지 달라 쓰지 않는다)
+      coil_kg: parseFloat(rcp && rcp.net_weight) || (coilCount <= 1 && parseFloat(c.weight)) || null,
       cert_no: c.lot_no ? String(c.lot_no).substring(0, 16) : ('CERT-' + c.id),
       coil_seq: coil, coil_count: coilCount,
       lots   // 코일별 로트 (라벨 코일 순번 순서)
@@ -331,7 +335,7 @@
       machine_code: machineName, cert_id: mat.cert_id, cert_no: mat.cert_no, heat_no: mat.heat_no, lot_no: mat.lot_no,
       supplier: mat.supplier, material_type: mat.material_type, thickness: mat.thickness, width: mat.width,
       attach_time: nowKST(), attach_user_id: u.id || null, attach_user_name: u.name || null, attach_user_dept: u.dept || null,
-      attach_qty_kg: mat.receipt_kg, status: 'attached'
+      attach_qty_kg: mat.coil_kg, status: 'attached'
     });
     return Array.isArray(rows) ? rows[0] : rows;
   }
