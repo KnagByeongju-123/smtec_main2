@@ -3,6 +3,7 @@
 --     규격이 다른데 장착했으면 ntfy 품질방(taejin_qc_call)에 바로 알린다. (QR·터치·키오스크 모두 같은 길)
 --  ② MES(PIMMES)에 걸린 코일이 작업 규격과 다른 채로 생산하면 품질방에 알린다. QR 을 안 찍어도 잡힌다.
 --  PIMMES 에는 아무것도 쓰지 않는다.
+--  운영 DB 적용: 2026-12-29 (마이그레이션 material_spec_fp · cron 작업 mes-spec-mismatch-notify)
 --
 --  ★ 판정 기준은 화면의 material_spec.js 와 똑같다. 한쪽을 고치면 다른 쪽도 같이 고칠 것
 --    (SAME_MAT · ITEM_MAT · 허용차 두께 0.02 / 폭 0.5 · 금형번호 표기 해석 · 개정 문자)
@@ -248,4 +249,4 @@ revoke execute on function public.mat_parse(text), public.mat_same(text,text), p
   public.job_spec_check(text,text,text,numeric,numeric), public.material_attachment_fp(), public.mes_coil_check(text,text,text,numeric),
   public.mes_spec_mismatch_notify(text,timestamptz) from public, anon, authenticated;
 
--- 3분마다 확인: select cron.schedule('mes-spec-mismatch-notify', '1-58/3 * * * *', $$select public.mes_spec_mismatch_notify()$$);
+-- 3분마다 확인 (등록됨): select cron.schedule('mes-spec-mismatch-notify', '1-58/3 * * * *', $$select public.mes_spec_mismatch_notify()$$);
