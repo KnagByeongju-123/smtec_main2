@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>생산 카운터 v3.20</title>
+<title>생산 카운터 v3.21</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -2294,13 +2294,12 @@ async function loadAttachedMaterials() {
   }
   
   matList.innerHTML = '<div class="report-mat-empty">⏳ 조회 중...</div>';
+  const mc = workSession.machineCode;
   
   try {
-    const r = await fetch(SB_URL + '/rest/v1/material_attachment?status=eq.attached&machine_code=eq.' + 
-                          encodeURIComponent(workSession.machineCode) + 
-                          '&order=attach_time.desc', { headers: sbH });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const data = await r.json();
+    const data = await sbReq('GET', 'material_attachment?status=eq.attached&machine_code=eq.' +
+                             encodeURIComponent(mc) + '&order=attach_time.desc');
+    if (mc !== workSession.machineCode) return;   // 조회하는 사이 다른 호기로 바꿈
     _attachedMaterialCache = data || [];
     
     if (!_attachedMaterialCache.length) {
@@ -2311,20 +2310,21 @@ async function loadAttachedMaterials() {
     matList.innerHTML = '';
     _attachedMaterialCache.forEach(function(att, idx) {
       const heat = att.heat_no || att.lot_no || '-';
-      const spec = [att.thickness, att.width].filter(Boolean).join('×') + (att.material_grade ? ' ' + att.material_grade : '');
-      const coilKg = att.weight ? Number(att.weight).toFixed(0) : '-';
+      const spec = [att.thickness, att.width].filter(Boolean).join('×') + (att.material_type ? ' ' + att.material_type : '');
+      const coil = Number(att.attach_qty_kg) || 0, before = Number(att.consumed_kg) || 0;   // 코일 중량 · 앞서 기록한 사용량
+      const kgText = (coil ? coil.toLocaleString() + 'kg' : '중량 미등록') + (before ? ' · 앞서 사용 ' + before.toLocaleString() + 'kg' : '');
       const item = document.createElement('div');
       item.className = 'report-mat-item';
       item.innerHTML = `
         <div class="report-mat-head">
-          <span class="report-mat-heat">${heat}</span>
-          ${spec ? '<span class="report-mat-spec">' + spec + '</span>' : ''}
-          <span class="report-mat-coil">📦 ${coilKg}kg</span>
+          <span class="report-mat-heat">${esc2(heat)}</span>
+          ${spec ? '<span class="report-mat-spec">' + esc2(spec) + '</span>' : ''}
+          <span class="report-mat-coil">📦 ${kgText}</span>
         </div>
         <div class="report-mat-input-row">
           <label>사용량</label>
           <input type="number" inputmode="decimal" placeholder="0" min="0" step="0.1"
-                 id="matUsed_${idx}" data-att-id="${att.id}" data-coil="${att.weight || 0}">
+                 id="matUsed_${idx}" data-att-id="${att.id}" data-coil="${coil ? Math.max(0, coil - before) : 0}">
           <span class="unit">kg</span>
         </div>
         <div class="report-mat-pred" id="matPred_${idx}"></div>
@@ -2339,11 +2339,11 @@ async function loadAttachedMaterials() {
         const coil = parseFloat(this.dataset.coil) || 0;
         if (used > 0 && coil > 0) {
           const remain = coil - used;
-          if (remain >= 0) {
-            pred.textContent = `잔량 ${remain.toFixed(1)}kg (사용율 ${(used/coil*100).toFixed(1)}%)`;
+          if (remain > 0) {
+            pred.textContent = `잔량 ${remain.toFixed(1)}kg (사용율 ${(used/coil*100).toFixed(1)}%) — 장착 상태 유지`;
             pred.style.color = remain < coil * 0.05 ? '#dc2626' : '#94a3b8';
           } else {
-            pred.textContent = `⚠ 코일 중량(${coil}kg) 초과`;
+            pred.textContent = remain === 0 ? '다 쓴 코일로 처리합니다 (소진)' : `⚠ 남은 중량(${coil}kg) 초과 — 다 쓴 코일로 처리합니다 (소진)`;
             pred.style.color = '#dc2626';
           }
         } else {
@@ -2389,11 +2389,14 @@ async function saveProductionReport() {
     if (!inputEl) return;
     const used = parseFloat(inputEl.value) || 0;
     if (used > 0) {
+      const coil = Number(att.attach_qty_kg) || 0, total = (Number(att.consumed_kg) || 0) + used;
       matUsages.push({
         id: att.id,
         heat_no: att.heat_no || att.lot_no || '',
         used_kg: used,
-        coil_kg: att.weight || 0
+        coil_kg: coil,
+        total_used_kg: Math.round(total * 10) / 10,
+        finished: coil > 0 && total >= coil      // 코일 중량만큼 다 썼을 때만 소진 — 남았으면 장착 상태 그대로
       });
     }
   });
@@ -2407,12 +2410,14 @@ async function saveProductionReport() {
               `호기: ${workSession.machineCode}\n` +
               `양품: ${passQty.toLocaleString()} EA\n` +
               `불량: ${badQty.toLocaleString()} EA\n` +
-              `사용 소재: ${matUsages.length}건\n\n` +
-              `※ 저장 후 작업이 종료됩니다.`)) return;
+              `사용 소재: ${matUsages.length}건\n` +
+              (matUsages.some(u => u.finished) ? `다 쓴 코일(소진 처리): ${matUsages.filter(u => u.finished).map(u => u.heat_no).join(', ')}\n` : '') +
+              `\n※ 저장 후 작업이 종료됩니다.`)) return;
   
   const btn = document.getElementById('btnReportSave');
   btn.disabled = true;
   btn.textContent = '⏳ 저장 중...';
+  const machineName = workSession.machineCode;
   
   try {
     // 2. 작동 중인 정지 카운터 멈추기
@@ -2435,70 +2440,36 @@ async function saveProductionReport() {
     const actualWorkMs = Math.max(0, plannedMs - workableStopMs);
     const opRate = plannedMs > 0 ? (actualWorkMs / plannedMs * 100) : 0;
     
-    // 4. work_log 업데이트 (status='completed' + 생산수량)
+    // 4. work_log 에 생산수량·사용 소재 저장 — 실패하면 작업을 끝내지 않고 알린다 (다시 누르면 같은 값으로 저장)
     setSyncStatus('syncing', '⏳ 생산일보 저장');
-    
-    const updatePayload = {
-      status: 'completed',
-      end_time: new Date().toISOString(),
+    await sbReq('PATCH', `${TBL_WORK_LOG}?id=eq.${workSession.workLogId}`, {
       pass_qty: passQty,
       bad_qty: badQty,
       total_qty: totalQty,
-      operating_rate: Math.round(opRate * 10) / 10
-    };
-    
-    // 정지시간 합계
-    STOP_CODES.forEach(s => {
-      if (state[s.code]) {
-        const colName = 'stop_' + s.code.replace(/-/g, '_').toLowerCase();
-        updatePayload[colName] = Math.round(state[s.code].totalMs / 1000); // 초 단위
-      }
+      consumed_materials: matUsages.length > 0 ? JSON.stringify(matUsages) : null
     });
     
-    // 사용 소재 정보 (JSON 컬럼)
-    if (matUsages.length > 0) {
-      updatePayload.consumed_materials = JSON.stringify(matUsages);
-    }
-    
-    // syncWorkLog 호출 (status='completed' 포함)
-    await syncWorkLog(true);
-    
-    // 추가 컬럼들 별도 PATCH (syncWorkLog가 처리 안 하는 필드들)
-    try {
-      await fetch(SB_URL + '/rest/v1/work_log?id=eq.' + workSession.workLogId, {
-        method: 'PATCH',
-        headers: { ...sbH, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify({
-          pass_qty: passQty,
-          bad_qty: badQty,
-          total_qty: totalQty,
-          consumed_materials: matUsages.length > 0 ? JSON.stringify(matUsages) : null
-        })
-      });
-    } catch (patchErr) {
-      console.warn('생산수량 PATCH 실패 (work_log 컬럼 미존재 가능):', patchErr);
-    }
-    
-    // 5. material_attachment 업데이트 (consumed)
-    let consumedOk = 0;
-    let consumedFail = 0;
-    for (const usage of matUsages) {
+    // 5. 장착 코일에 사용량 기록 — 다 쓴 코일만 소진(탈착) 처리
+    let matOk = 0, matDone = 0, matFail = 0;
+    for (const u of matUsages) {
       try {
-        const matRes = await fetch(SB_URL + '/rest/v1/material_attachment?id=eq.' + usage.id, {
-          method: 'PATCH',
-          headers: { ...sbH, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-          body: JSON.stringify({
-            status: 'consumed',
-            detach_time: new Date().toISOString(),
-            consumed_kg: usage.used_kg
-          })
+        let hit = null;
+        if (u.finished) hit = await sbReq('PATCH', `material_attachment?id=eq.${u.id}&status=eq.attached`, {
+          consumed_kg: u.total_used_kg, status: 'consumed', detach_type: 'consumed', detach_remain_kg: 0,
+          detach_time: new Date().toISOString(),
+          detach_user_id: workSession.worker.id || null, detach_user_name: workSession.worker.name || null, detach_user_dept: workSession.worker.dept || null
         });
-        if (matRes.ok) consumedOk++; else consumedFail++;
+        if (hit && hit.length) matDone++;
+        else await sbReq('PATCH', `material_attachment?id=eq.${u.id}`, { consumed_kg: u.total_used_kg });
+        matOk++;
       } catch (matErr) {
-        consumedFail++;
-        console.error('소재 소진 처리 실패:', matErr);
+        matFail++;
+        console.error('소재 사용량 저장 실패:', matErr);
       }
     }
+    
+    // 정지시간·가동률과 함께 작업 종료(status='completed')
+    await syncWorkLog(true);
     
     // 6. 작업 세션 종료
     stopSyncTimer();
@@ -2521,10 +2492,10 @@ async function saveProductionReport() {
     updateReportSummary();
     
     showAlert(`✅ 생산일보 저장 완료\n\n` +
-              `🏭 ${workSession.machineCode || '-'}\n` +
+              `🏭 ${machineName}\n` +
               `✅ 양품 ${passQty.toLocaleString()} EA\n` +
               `❌ 불량 ${badQty.toLocaleString()} EA\n` +
-              `📦 소재 ${consumedOk}건 소진${consumedFail > 0 ? ' (실패 ' + consumedFail + ')' : ''}\n` +
+              `📦 소재 ${matOk}건 사용 기록${matDone ? ' (소진 ' + matDone + '건)' : ''}${matFail > 0 ? ' · 실패 ' + matFail + '건' : ''}\n` +
               `📊 가동률 ${opRate.toFixed(1)}%`);
     
     // 소재 리스트 새로고침
@@ -2739,6 +2710,7 @@ async function initSupabaseSession() {
         startSyncTimer();
         setSyncStatus('ok', '✓ 작업 재개');
         refreshProdInfo();
+        loadAttachedMaterials();
         return;
       } else {
         // 서버에선 종료된 세션이면 로컬 정리
@@ -2758,6 +2730,7 @@ async function initSupabaseSession() {
   }
   updateStartButton();
   refreshProdInfo();
+  loadAttachedMaterials();
 }
 
 document.getElementById('machineSelect').addEventListener('change', async function() {
