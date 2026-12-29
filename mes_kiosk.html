@@ -4,10 +4,10 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>공정생산실행 키오스크 v0.5</title>
+<title>공정생산실행 키오스크 v0.7</title>
 <script src="supabase_config.js"></script>
 <script src="material_spec.js?v=10"></script>
-<script src="material_qr.js?v=11"></script>
+<script src="material_qr.js?v=13"></script>
 <style>
 :root{--bg:#000;--panel:#0b0b0b;--line:#2a2a2a;--yel:#ffe600;--grn:#2bff2b;--red:#ff2b2b;--wht:#fff;--sky:#9cc3ff;--btn:#e9ecf1;--btnTx:#1b1f2a}
 *{box-sizing:border-box;margin:0;padding:0}
@@ -86,11 +86,17 @@ html,body{height:100%;background:var(--bg);color:var(--wht);font-family:'Malgun 
 .kq .mq-job b{color:#fff}
 .kq .mq-job.ok b{color:var(--grn)}
 .kq .mq-warn,.kq .kwarn{font-size:2.5vh;color:#fbbf24;background:rgba(245,158,11,.12);border-left:5px solid #f59e0b;border-radius:6px;padding:1.2vh 1.2vw;margin-bottom:1vh;line-height:1.5}
+.kq .kbox:has(.kmes){width:min(120vh,94vw)}
+.kq .kmes{font-size:3vh;font-weight:800;color:#fff;background:rgba(245,158,11,.18);border:3px solid #f59e0b;border-radius:10px;padding:1.6vh 1.2vw;margin:0 0 1.4vh;line-height:1.5;text-align:center;word-break:keep-all}
+.kq .kmes b{color:#fbbf24}
+.kq .kmes small{display:block;font-size:2.3vh;font-weight:500;color:#ccc;margin-top:.4vh}
+.kq .kmes.ok{color:var(--grn);background:rgba(43,255,43,.08);border-color:var(--grn)}
 .kq .kacts{display:flex;gap:1vw;margin-top:2vh;flex-wrap:wrap}
 .kq .kacts button{flex:1;min-width:22%;font-size:3vh;font-weight:900;padding:2.2vh 1vw;border-radius:8px;border:2px solid #555;background:#222;color:#fff;cursor:pointer;font-family:inherit}
 .kq .kacts button.pri{background:#16a34a;border-color:#16a34a}
 .kq .kacts button.danger{background:#dc2626;border-color:#dc2626;font-size:2.6vh}
 .kq .kacts button.full{flex-basis:100%}
+.kq .kacts button.half{flex-basis:45%}
 .kq .kacts button.warnb{background:#b45309;border-color:#b45309}
 </style>
 </head>
@@ -376,6 +382,7 @@ function kioskUser() {
 }
 
 let kqBusy = false, kqTimer = null;
+const kqOpen = () => $('kq').classList.contains('show');
 function kq(title, html, actions) {
   clearInterval(kqTimer);
   $('kqT').textContent = title;
@@ -455,7 +462,7 @@ function showKioskConfirm(res, mname) {
 /* QR 즉시 장착 — 기존 코일은 '다 씀(소진)' 자동 처리, 완료 화면에서 남음/불량/장착 취소로 변경 */
 async function kioskQuickAttach(res, mname) {
   const { mat } = res, onThis = res.onThis || [];
-  const warns = (res.warns || []).concat(res.chk.status !== 'ok' ? ['작업 규격을 확인할 수 없어 규격 대조 없이 장착했습니다. 작업지시서의 소재 규격과 맞는지 확인하세요.'] : []);
+  const warns = (res.warns || []).slice();
   const user = kioskUser(), E = MatQR.esc;
   kq('장착 처리 중', '<div class="kload">저장 중…</div>', []);
   let row = null;
@@ -468,13 +475,19 @@ async function kioskQuickAttach(res, mname) {
     kqErr('저장 실패', '장착 기록을 저장하지 못했습니다.\n' + e.message + '\n\n다시 찍어 주세요.');
     return;
   }
-  // PIMMES 원소재 투입 대기 (사내 동기화 프로그램용 기록 — 화면 안내는 하지 않음)
-  try { await MatQR.queueMesInput(kioskReq, { mat, machineName: mname, attachRow: row, user, source: 'qr_kiosk' }); } catch (e) { console.warn(e); }
-  MatQR.feedback(true);
+  if (!MatQR.specChecked(row && row.spec_check, res.chk)) warns.push('작업 규격을 확인할 수 없어 규격 대조 없이 장착했습니다. 작업지시서의 소재 규격과 맞는지 확인하세요.');
+  const misHtml = MatQR.specRecHtml(row && row.spec_check, 'mq-mis', '잘못 건 코일이면 [장착 취소]를 누르세요.');   // 찍는 사이 작업이 바뀌었거나 화면이 규격을 못 읽은 경우
+  // PIMMES 원소재 투입 대기 (사내 동기화 프로그램용 기록) → 지금 PIMMES 로트가 다르면 완료 화면에 투입 안내
+  let queued = null;
+  try { queued = await MatQR.queueMesInput(kioskReq, { mat, machineName: mname, attachRow: row, user, source: 'qr_kiosk' }); } catch (e) { console.warn(e); }
+  const note = await MatQR.mesNote(kioskReq, mat, mname, queued, 'kmes');
+  MatQR.feedback(!misHtml);
   await loadAttached(); render();
   const oldTxt = onThis.map((a) => a.heat_no).join(', ');
   let oldState = '다 씀(소진)';
   const body = (n) => `<div class="kok">✅ 장착 완료<br>${E(mat.heat_no)} → ${E(mname)}</div>
+    ${misHtml}
+    ${note.html()}
     ${onThis.length ? `<div class="kwarn">기존 코일 <b>${E(oldTxt)}</b> → <b>${E(oldState)}</b> 처리${oldState === '다 씀(소진)' ? '<br>남았거나 불량이면 아래에서 바꾸세요.' : ''}</div>` : ''}
     ${(warns || []).map((w) => `<div class="kwarn">⚠️ ${E(w)}</div>`).join('')}
     ${n != null ? `<div style="font-size:2.4vh;color:#aaa;text-align:center">${n}초 후 닫힘</div>` : ''}`;
@@ -492,21 +505,22 @@ async function kioskQuickAttach(res, mname) {
     kq('장착 취소', '<div class="kok" style="color:#fbbf24">장착을 취소했습니다</div>', [{ t: '닫기', cls: 'pri' }]);
   };
   const acts = () => {
-    const a = [];
+    const a = [], w = note.need() ? ' half' : ' full';   // MES 투입 안내가 있으면 버튼을 두 줄로 놓아 화면 안에 다 들어오게
     if (onThis.length && oldState === '다 씀(소진)') {
-      a.push({ t: '기존 코일 남음(내림)으로 변경', cls: 'full', fn: change('normal', '남음(내림)') });
-      a.push({ t: '기존 코일 불량으로 변경', cls: 'warnb full', fn: change('defect', '불량') });
+      a.push({ t: '기존 코일 남음(내림)으로 변경', cls: w, fn: change('normal', '남음(내림)') });
+      a.push({ t: '기존 코일 불량으로 변경', cls: 'warnb' + w, fn: change('defect', '불량') });
     }
-    if (oldState !== '불량') a.push({ t: '장착 취소', cls: 'full', fn: undo });
-    a.push({ t: '닫기', cls: 'pri full' });
+    if (oldState !== '불량') a.push({ t: '장착 취소', cls: w, fn: undo });
+    a.push({ t: '닫기', cls: 'pri' + w });
     return a;
   };
   function show(n) {
     clearInterval(kqTimer);
     kq('📷 QR 장착 완료', body(n), acts().map((x) => ({ ...x, fn: async () => { clearInterval(kqTimer); if (x.fn) await x.fn(); } })));
+    note.start(kqOpen);
   }
-  // 5초(교체·주의사항이 있으면 30초) 뒤 자동으로 닫힘
-  let n = onThis.length || warns.length ? 30 : 5;
+  // 5초(교체·주의사항·규격 불일치·MES 투입 안내가 있으면 30초) 뒤 자동으로 닫힘
+  let n = onThis.length || warns.length || misHtml || note.need() ? 30 : 5;
   show(n);
   kqTimer = setInterval(() => {
     n -= 1;
@@ -527,13 +541,16 @@ async function doKioskAttach(mat, mname, onThis, detachType) {
     kqErr('저장 실패', '장착 기록을 저장하지 못했습니다.\n' + e.message + '\n\n다시 스캔하거나 관리자에게 연락하세요.');
     return;
   }
-  // PIMMES 원소재 투입 대기 (사내 동기화 프로그램용 기록 — 화면 안내는 하지 않음)
-  await MatQR.queueMesInput(kioskReq, { mat, machineName: mname, attachRow: row, user, source: 'qr_kiosk' });
+  // PIMMES 원소재 투입 대기 (사내 동기화 프로그램용 기록) → 지금 PIMMES 로트가 다르면 완료 화면에 투입 안내
+  const queued = await MatQR.queueMesInput(kioskReq, { mat, machineName: mname, attachRow: row, user, source: 'qr_kiosk' });
+  const note = await MatQR.mesNote(kioskReq, mat, mname, queued, 'kmes');
   MatQR.feedback(true);
   await loadAttached(); render();
-  let n = 3;
-  const body = () => `<div class="kok">✅ 장착 완료<br>${MatQR.esc(mat.heat_no)} → ${MatQR.esc(mname)}<br><span style="font-size:2.4vh;color:#aaa">${n}초 후 닫힘</span></div>`;
+  const misHtml = MatQR.specRecHtml(row && row.spec_check, 'mq-mis');
+  let n = note.need() || misHtml ? 30 : 3;
+  const body = () => `<div class="kok">✅ 장착 완료<br>${MatQR.esc(mat.heat_no)} → ${MatQR.esc(mname)}<br><span style="font-size:2.4vh;color:#aaa">${n}초 후 닫힘</span></div>${misHtml}${note.html()}`;
   kq('장착 완료', body(), [{ t: '닫기', cls: 'pri' }]);
+  note.start(kqOpen);
   kqTimer = setInterval(() => {
     n -= 1;
     if (n <= 0) { clearInterval(kqTimer); $('kq').classList.remove('show'); return; }
