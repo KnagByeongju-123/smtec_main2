@@ -6,7 +6,7 @@
 <script src="material_qr.js?v=14"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>소재 장착 관리 v2.7</title>
+<title>소재 장착 관리 v2.8</title>
 <meta name="theme-color" content="#0f172a">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap');
@@ -383,7 +383,7 @@ summary.card-title { cursor: pointer; margin-bottom: 0; }
   <!-- 두 번째: 타이틀 -->
   <div class="hdr-titlerow">
     <div class="hdr-title">📦 소재 장착 관리</div>
-    <div class="hdr-sub">v2.7 · IQC 통과 코일 · HEAT 추적 · QR 장착</div>
+    <div class="hdr-sub">v2.8 · IQC 통과 코일 · HEAT 추적 · QR 장착</div>
   </div>
 
   <!-- 세 번째: 호기 + 시계 -->
@@ -1056,12 +1056,14 @@ async function loadInspectionData() {
 /* ============================================================
    현재 장착 정보 서버에서 로드 (다른 PC/세션과 동기화)
    ============================================================ */
+let attLoadSeq = 0;   // 목록 조회 순번. 장착이나 새 조회보다 먼저 보낸 조회가 늦게 도착하면 버린다 (방금 장착한 코일이 목록에서 지워지지 않게)
 async function loadAttachmentsFromServer() {
   if (!navigator.onLine) return;
+  const seq = ++attLoadSeq;
   try {
     const data = await sbReq('GET',
       `${TBL_ATTACH}?select=*&status=eq.attached&order=attach_time.desc&limit=500`);
-    if (Array.isArray(data)) {
+    if (Array.isArray(data) && seq === attLoadSeq) {
       // 서버 데이터로 동기화 (id를 attach_id로 매핑)
       state.attachments = data.map(d => ({
         id: `SRV-${d.id}`,
@@ -1286,6 +1288,7 @@ async function doAttach(mat, via) {
     status: 'attached'
   };
 
+  attLoadSeq++;
   state.attachments.push(attachment);
   saveToLocal();
   render();
@@ -1554,7 +1557,8 @@ async function quickAttach(mat, warns, res) {
     queued = await MatQR.queueMesInput(sbReq, { mat, machineName: state.machineCode, attachRow: { id: ok.server_id, attach_time: ok.attach_time }, user: { name: currentUser.user_name }, source: src });
   } catch (e) { console.warn('[투입 대기 저장 실패]', e); }
   const note = await MatQR.mesNote(sbReq, mat, state.machineCode, queued, 'cf-mes');
-  if (onThis.length) await loadAttachmentsFromServer();
+  const reload = loadAttachmentsFromServer();   // 서버 기록으로 목록을 맞춘다
+  if (onThis.length) await reload;              // 교체한 경우에만, 앞 코일이 목록에서 빠진 뒤 완료 창을 띄운다
   if (phoneLocked) saveBind(KIOSK_MC || (readBind() || {}).mc, state.machineCode);
   showQuickDone(mat, ok, onThis, warns, u, note);
   return true;
