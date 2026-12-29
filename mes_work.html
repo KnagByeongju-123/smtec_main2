@@ -5,7 +5,7 @@
 <script src="material_spec.js?v=10"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>MES 가동설비 모니터링 v7.35</title>
+<title>MES 가동설비 모니터링 v7.36</title>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -427,7 +427,7 @@ body{font-family:'Noto Sans KR',sans-serif;background:var(--bg);color:var(--txt)
 </style>
 </head>
 <body>
-<div class="hdr"><div><h1>🏭 MES 가동설비 모니터링 v7.35</h1><div class="sub"><span id="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:4px;vertical-align:middle"></span><span id="lastUpdate">-</span> │ <span id="countdown">5분 갱신</span></div></div></div>
+<div class="hdr"><div><h1>🏭 MES 가동설비 모니터링 v7.36</h1><div class="sub"><span id="dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:4px;vertical-align:middle"></span><span id="lastUpdate">-</span> │ <span id="countdown">5분 갱신</span></div></div></div>
 <div class="tabs"><div class="tab active" data-tab="monitor" onclick="switchTab('monitor')">📊 모니터링</div><div class="tab" data-tab="settings" onclick="switchTab('settings')">📋 이력/설정</div></div>
 <div class="panel active" id="panel-monitor">
   <div class="stats"><div class="st"><div class="st-label">전체</div><div class="st-val" id="sTotal">-</div></div><div class="st run"><div class="st-label">가동</div><div class="st-val" id="sRun">-</div></div><div class="st stop"><div class="st-label">비가동</div><div class="st-val" id="sStop">-</div></div><div class="st warn"><div class="st-label">⏰30분이내</div><div class="st-val" id="sSoon">-</div></div><div class="st ng"><div class="st-label">NG</div><div class="st-val" id="sNg">-</div></div></div>
@@ -1352,6 +1352,27 @@ async function matLoad(){
     wkRpc('machine_material_now2').then(function(a){var m={};(a||[]).forEach(function(x){m[x.machine_code]=x});matNow=m}).catch(function(){}),
     sbGet('material_master_tj','select=material_name,material_type,thickness,width,mold_number,mapped_models').then(function(a){if(a&&a.length)matMst=a}).catch(function(){})
   ]);
+  await matNear();
+}
+/* v7.36 입고 기록에 없는 로트 — 같은 원 로트(ZJ21066-0201 ↔ ZJ21066-1·-2)의 입고 규격이 하나뿐이면 추정으로 표시.
+   규격이 둘 이상이면 고르지 않고 '확인필요'에 후보만 보여준다 */
+var matNearC={};
+function lotBase(l){var m=/^([A-Z]{2}\d{5})-?\d{4}$/.exec(String(l||'').trim());return m?m[1]:''}
+async function matNear(){
+  await Promise.all(Object.keys(matNow).map(async function(k){
+    var x=matNow[k],b=!x.raw_item&&!x.cands?lotBase(x.lot_no):'';if(!b)return;
+    try{
+      if(!matNearC[b]){
+        var q='heat_no=like.'+b+'*',rs=await Promise.all([sbGet('raw_receipt','select=heat_no,raw_item_code&'+q),sbGet('raw_material_receipt','select=heat_no,vendor_name&'+q).catch(function(){return null})]);
+        var ok=function(o){return new RegExp('^'+b+'(-?\\d{1,4})?$').test(o.heat_no||'')},uq=function(a){return a.filter(function(v,i){return v&&a.indexOf(v)===i})};
+        var rc=(rs[0]||[]).filter(ok);if(!rc.length)return;
+        matNearC[b]={it:uq(rc.map(function(o){return o.raw_item_code})),lot:uq(rc.map(function(o){return o.heat_no})),sup:uq((rs[1]||[]).filter(ok).map(function(o){return(o.vendor_name||'').replace(/^㈜|_SUS$/g,'')}))};
+      }
+      var c=matNearC[b];
+      if(c.it.length===1){x.raw_item=c.it[0];x.basis='추정';x.near=c.lot.join(', ');if(c.sup.length===1)x.supplier=c.sup[0]}
+      else x.cands=c.it.join(', ');
+    }catch(e){}
+  }));
 }
 /* v7.24 소재 마스터와 비교 — 장착 확인창과 같은 기준(material_spec.js). 추정 규격은 비교하지 않음 */
 function matDiff(d,x){
@@ -1383,7 +1404,7 @@ function matCell(d){
   var sup=x.supplier?'<span class="mat-sp" title="소재업체 '+_eh(x.supplier)+'">'+_eh(x.supplier)+'</span>':'';   /* v7.27 소재업체 */
   if(df){var sp=df.spec,ms=(sp.material_type||'')+' '+(sp.thickness||'-')+(sp.width?'×'+sp.width:'t');
     return'<span class="mat-ng" title="'+_eh('소재 마스터와 다름 ('+df.by+') · '+df.diffs.join(', ')+' · 근거: '+(MAT_BASIS[x.basis]||x.basis))+'">⚠ '+_eh(t)+'<small>마스터 '+_eh(ms)+'</small></span>'+sup}
-  return'<span title="'+_eh(t+' · 근거: '+(MAT_BASIS[x.basis]||x.basis))+'"'+(x.basis==='추정'?' style="color:#fbbf24"':'')+'>'+_eh(t)+(x.basis==='추정'?' ?':'')+'</span>'+sup;
+  return'<span title="'+_eh(t+' · 근거: '+(x.near?'추정: 걸린 로트 '+x.lot_no+' 는 입고 기록에 없어 같은 원 로트('+x.near+')의 입고 규격을 표시':(MAT_BASIS[x.basis]||x.basis)))+'"'+(x.basis==='추정'?' style="color:#fbbf24"':'')+'>'+_eh(t)+(x.basis==='추정'?' ?':'')+'</span>'+sup;
 }
 async function wkLoad(){
   try{var a=await wkRpc('worker_fix_list'),m={};(a||[]).forEach(function(x){m[x.machine_code]=x});wkFix=m}catch(e){}
