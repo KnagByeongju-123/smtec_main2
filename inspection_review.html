@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=10"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>검사성적 검토·승인 v1.0</title>
+<!-- 치수검사 기록(qc_shipping_inspection · qc_shipping_measurement)을 하루 단위로 확인하고 검토·승인한다
+     · 생산일·LOT 는 서버(qc_inspection_fill)가 검사일로 채운다 → 실제 생산일이 다르면 여기서 고친다
+     · 검토 뒤 측정값·판정이 바뀌면 서버가 검토·승인을 지우고 reviewed_at 만 남긴다 = '다시 볼 것'
+     · 이름은 본인이 누를 때만 들어간다. 보지 않은 기록에 이름을 채우지 않는다 -->
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#1f2937;--mut:#6b7280;--line:#e5e7eb;--pri:#1d4ed8;--ok:#047857;--warn:#b45309;--ng:#b91c1c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px 'Malgun Gothic','Apple SD Gothic Neo',sans-serif}
+header{background:#0f172a;color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:18px}
+header p{margin:4px 0 0;font-size:12px;color:#cbd5e1}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.bar input[type=date]{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit}
+button{padding:7px 14px;border:0;border-radius:6px;background:var(--pri);color:#fff;font:inherit;cursor:pointer}
+button.sub{background:#475569}button.go{background:var(--ok);font-weight:700;padding:10px 20px}button:disabled{background:#94a3b8;cursor:default}
+.kpi{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 0}
+.kpi div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-width:110px}
+.kpi b{display:block;font-size:22px}.kpi span{font-size:12px;color:var(--mut)}
+#msg{padding:8px 16px 0;color:var(--mut);font-size:12px}
+.wrap{padding:12px 16px}
+.day{background:var(--card);border:1px solid var(--line);border-radius:8px;margin-bottom:8px}
+.day.on{border-color:var(--pri)}
+.dh{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;width:100%;padding:11px 14px;background:none;color:inherit;text-align:left}
+.dh b{min-width:92px;font-size:15px}.dh .st{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:700;background:#e2e8f0;color:#475569}
+.tag.ok{background:#d1fae5;color:var(--ok)}.tag.w{background:#fef3c7;color:var(--warn)}.tag.ng{background:#fee2e2;color:var(--ng)}
+.bd{border-top:1px solid var(--line);padding:10px 14px 14px}
+.scr{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;font-size:13px;white-space:nowrap}
+th{background:#f1f5f9}td.wr{white-space:normal}
+tr.x td{background:#fef2f2}
+td input[type=date]{padding:4px 6px;border:1px solid var(--line);border-radius:6px;font:inherit}
+td button{padding:4px 10px;font-size:12px;background:#e2e8f0;color:var(--ink)}
+tr.m>td{background:#f8fafc;padding:8px}tr.m table{background:#fff}
+.bad{color:var(--ng);font-weight:700}.mut{color:var(--mut)}
+.sign{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.help{margin:0 16px 16px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:12px;line-height:1.7}
+@media print{header,.bar,.help,#msg,.sign button,td button{display:none}body{background:#fff}.day{break-inside:avoid}th,td{font-size:10px;padding:3px 5px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>✅ 검사성적 검토·승인</h1>
+  <p>치수검사 기록을 하루 단위로 확인하고 검토·승인 — 누른 사람과 시각이 기록됩니다 (IATF 16949 8.6 · 7.5.3)</p>
+</header>
+<div class="bar">
+  <input type="date" id="from" aria-label="시작일"> ~ <input type="date" id="to" aria-label="종료일">
+  <label><input type="checkbox" id="todo"> 남은 날만</label>
+  <button onclick="load()">조회</button>
+  <button class="sub" onclick="window.print()">인쇄</button>
+  <span class="mut" id="who"></span>
+</div>
+<div class="kpi" id="kpi"></div>
+<div id="msg" role="status"></div>
+<div class="wrap" id="days"></div>
+<div class="help">
+  · 날짜를 눌러 내용을 확인한 뒤 <b>검토</b>(김상기) → <b>승인</b>(강병주) 순서로 누릅니다. 본인 이름으로 로그인했을 때만 단추가 나옵니다.<br>
+  · 검토한 뒤 측정값이나 판정이 바뀌면 검토·승인이 풀리고 <b>다시 볼 것</b>으로 표시됩니다.<br>
+  · 생산일·LOT 은 검사일로 자동 저장됩니다. 전날 생산품을 검사한 경우처럼 실제 생산일이 다르면 표에서 날짜를 고쳐 주세요.<br>
+  · 검사 자체가 빠진 품목은 <a href="qc_insp_match.html">생산·공정검사 대조</a>에서, 호기가 빠진 기록은 <a href="spc_ho.html">호기 미기재 입력</a>에서 확인합니다.
+</div>
+<script>
+const SB='https://omngtyewdaqpphnzeate.supabase.co';
+const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tbmd0eWV3ZGFxcHBobnplYXRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4ODk4ODksImV4cCI6MjA5MDQ2NTg4OX0.Zxur3t02JHtOcXforCMSwO3i2mMaf5sViE0tXXUC0-s';
+const REVIEWER='김상기',APPROVER='강병주';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>new Date(Date.now()+324e5).toISOString().slice(0,10);
+const addD=(s,n)=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
+const at=t=>t?new Date(+new Date(t)+324e5).toISOString().slice(5,16).replace('-','/').replace('T',' '):'';
+const wd=s=>'일월화수목금토'[new Date(s+'T00:00:00Z').getUTCDay()];
+const me=()=>{const u=window.tjAudit&&window.tjAudit.user();return(u&&u.name)||''};
+const X=['x1','x2','x3','x4','x5','x6','x7','x8','x9','x10','x11','x12'];
+let INS=[],PART={},open=null,DAY=null;   // DAY = {m:{검사 id:[측정]}, s:{규격 id:규격}} : 열어 본 날짜의 측정값
+
+async function api(path,opt){
+  const r=await fetch(SB+'/rest/v1/'+path,{...opt,headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json',Prefer:'return=representation'}});
+  const t=await r.text();if(!r.ok)throw new Error(r.status+' '+t.slice(0,160));return t?JSON.parse(t):[];
+}
+async function all(path){let o=[];for(;;){const p=await api(path+'&order=id.asc&limit=1000&offset='+o.length);o=o.concat(p);if(p.length<1000)return o}}
+
+async function load(){
+  $('msg').textContent='불러오는 중…';
+  try{
+    INS=await all('qc_shipping_inspection?select=id,part_id,inspection_date,inspection_time,inspector,ho,mold_no,reason,process_type,production_date_from,lot_no,result,memo,reviewer,reviewed_at,approver,approved_at&inspection_date=gte.'+$('from').value+'&inspection_date=lte.'+$('to').value);
+    if(!Object.keys(PART).length)(await all('qc_part?select=id,part_number')).forEach(p=>PART[p.id]=p.part_number);
+    $('msg').textContent='';
+  }catch(e){$('msg').textContent='불러오지 못했습니다: '+e.message;return}
+  $('who').textContent=me()?me()+' 님으로 로그인':'로그인 정보 없음';
+  if(open&&!INS.some(x=>x.inspection_date===open))open=null;
+  if(open)await openDay(open,true);else draw();
+}
+const again=x=>!x.reviewer&&x.reviewed_at;
+const isNG=x=>x.result!=='OK';
+/* 규격(하한·상한)을 벗어난 측정값 */
+const over=(m,s)=>s&&!s.is_visual?X.filter(k=>m[k]!=null&&((s.lsl!=null&&m[k]<s.lsl-1e-9)||(s.usl!=null&&m[k]>s.usl+1e-9))):[];
+const lack=x=>[x.process_type!=='machining'&&!x.production_date_from&&'생산일',x.process_type!=='machining'&&x.ho==null&&'호기',!x.inspector&&'검사자'].filter(Boolean);
+
+function draw(){
+  const D={};INS.forEach(x=>(D[x.inspection_date]=D[x.inspection_date]||[]).push(x));
+  const n=f=>INS.filter(f).length,k=(v,t,c)=>`<div><b${v&&c?` style="color:var(--${c})"`:''}>${v}</b><span>${t}</span></div>`;
+  $('kpi').innerHTML=k(INS.length,'검사 기록')+k(n(x=>!x.reviewer),'검토할 것','warn')+k(n(x=>x.reviewer&&!x.approver),'승인할 것','warn')+k(n(again),'다시 볼 것','ng')+k(n(isNG),'NG 판정','ng');
+  const days=Object.keys(D).sort().reverse().filter(d=>d===open||!$('todo').checked||D[d].some(x=>!x.approver));
+  $('days').innerHTML=days.map(d=>dayBox(d,D[d])).join('')||'<p class="mut">해당하는 날짜가 없습니다.</p>';
+}
+function dayBox(d,L){
+  const no=L.filter(x=>!x.reviewer).length,na=L.filter(x=>!x.approver).length,re=L.filter(again).length,ng=L.filter(isNG).length,miss={};
+  L.forEach(x=>lack(x).forEach(k=>miss[k]=(miss[k]||0)+1));
+  const last=k=>L.map(x=>x[k]).filter(Boolean).sort().pop(),name=k=>[...new Set(L.map(x=>x[k]))].join('·');
+  return `<div class="day${d===open?' on':''}"><button class="dh" data-day="${d}" aria-expanded="${d===open}"><b>${d.slice(5).replace('-','/')} (${wd(d)})</b><span>검사 ${L.length}건</span><span class="mut">${esc([...new Set(L.map(x=>x.inspector).filter(Boolean))].join(' · '))}</span>
+    <span class="st">${ng?`<span class="tag ng">NG ${ng}건</span>`:''}${Object.entries(miss).map(([k,v])=>`<span class="tag w">${k} 빈칸 ${v}건</span>`).join('')}${re?`<span class="tag ng">다시 볼 것 ${re}건</span>`:''}
+    <span class="tag ${no?'':'ok'}">${no?'검토 전 '+no+'건':'검토 '+esc(name('reviewer'))+' '+at(last('reviewed_at'))}</span><span class="tag ${na?'':'ok'}">${na?'승인 전 '+na+'건':'승인 '+esc(name('approver'))+' '+at(last('approved_at'))}</span></span></button>
+    ${d===open&&DAY?dayBody(d,L,no,na):''}</div>`;
+}
+function dayBody(d,L,no,na){
+  const rows=L.slice().sort((a,b)=>(a.ho||999)-(b.ho||999)||String(a.inspection_time||'').localeCompare(String(b.inspection_time||''))).map(x=>{
+    const M=DAY.m[x.id]||[],bad=M.filter(m=>m.result!=='OK'||over(m,DAY.s[m.spec_id]).length).length,warn=isNG(x)||bad||!M.length;
+    return `<tr${warn?' class="x"':''}><td>${esc((x.inspection_time||'').slice(0,5))}</td><td>${x.ho?x.ho+'호기':'<span class="mut">-</span>'}</td><td>${esc(PART[x.part_id]||x.part_id)}</td><td>${x.process_type==='machining'?'가공':esc(x.reason||'')}</td><td>${esc(x.mold_no||'')}</td>
+      <td>${x.process_type==='machining'?esc(x.lot_no||''):`<input type="date" data-prod="${x.id}" value="${esc(x.production_date_from||'')}" max="${x.inspection_date}" aria-label="생산일">`}</td><td>${esc(x.inspector||'')}</td>
+      <td class="${isNG(x)?'bad':''}">${esc(x.result||'판정 없음')}</td><td>${M.length?M.length+'항목'+(bad?` · <span class="bad">확인 ${bad}</span>`:''):'<span class="bad">측정값 없음</span>'} <button data-m="${x.id}">측정값</button></td>
+      <td>${again(x)?`<span class="tag ng">다시 볼 것</span> <span class="mut">앞 검토 ${at(x.reviewed_at)}</span>`:x.approver?'<span class="tag ok">승인</span>':x.reviewer?'<span class="tag ok">검토</span>':'<span class="tag">검토 전</span>'}</td></tr>
+      <tr class="m"${warn&&M.length?'':' hidden'} id="m${x.id}"><td colspan="10">${x.memo?`<p>메모: ${esc(x.memo)}</p>`:''}<table><tr><th>항목</th><th>규격</th><th>측정값</th><th>판정</th></tr>${M.map(m=>{const o=over(m,DAY.s[m.spec_id]);
+        return `<tr><td>${m.item_no}. ${esc(m.item_name)}</td><td>${esc(m.spec_text||'')}</td><td class="wr">${X.filter(k=>m[k]!=null).map(k=>o.includes(k)?`<span class="bad">${m[k]}</span>`:m[k]).join(' · ')||esc(m.visual_result||'')}</td><td class="${m.result!=='OK'||o.length?'bad':''}">${esc(m.result||'')}${o.length?' (규격 밖)':''}</td></tr>`}).join('')}</table></td></tr>`}).join('');
+  const who=me(),mineR=L.some(x=>x.reviewer===who)&&L.every(x=>!x.approver),mineA=L.some(x=>x.approver===who);
+  return `<div class="bd"><div class="scr"><table><thead><tr><th>시각</th><th>호기</th><th>품번</th><th>구분</th><th>금형</th><th>생산일(LOT)</th><th>검사자</th><th>판정</th><th>측정</th><th>상태</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="sign">${who===REVIEWER&&no?`<button class="go" data-sign="reviewer">위 내용 확인 — ${no}건 검토</button>`:''}${who===APPROVER&&na?(no?'<span class="mut">검토가 끝나면 승인할 수 있습니다</span>':`<button class="go" data-sign="approver">위 내용 확인 — ${na}건 승인</button>`):''}
+    ${mineR?'<button class="sub" data-undo="reviewer">내 검토 취소</button>':''}${mineA?'<button class="sub" data-undo="approver">내 승인 취소</button>':''}</div></div>`;
+}
+async function fetchDay(d){
+  const L=INS.filter(x=>x.inspection_date===d),ids=L.map(x=>x.id),S={},m={};
+  const M=await all('qc_shipping_measurement?select=id,inspection_id,spec_id,item_no,item_name,spec_text,visual_result,result,'+X+'&inspection_id=in.('+ids+')');
+  M.sort((a,b)=>a.item_no-b.item_no||a.id-b.id).forEach(x=>(m[x.inspection_id]=m[x.inspection_id]||[]).push(x));
+  (await all('qc_part_spec?select=id,lsl,usl,is_visual&part_id=in.('+[...new Set(L.map(x=>x.part_id))]+')')).forEach(s=>S[s.id]=s);
+  return{m,s:S};
+}
+async function openDay(d,keep){
+  if(open===d&&!keep){open=DAY=null;return draw()}
+  open=d;DAY=null;$('msg').textContent='측정값 불러오는 중…';draw();
+  try{const x=await fetchDay(d);if(open!==d)return;DAY=x;$('msg').textContent=''}catch(e){$('msg').textContent='측정값을 불러오지 못했습니다: '+e.message}
+  draw();
+}
+/* 지금 화면에 보이는 그 날짜의 내용 : 저장 직전에 새로 받은 내용과 견준다 */
+const shown=()=>JSON.stringify([INS.filter(x=>x.inspection_date===open).map(x=>[x.id,x.part_id,x.ho,x.mold_no,x.inspector,x.process_type,x.production_date_from,x.result,x.memo,x.reviewer,x.approver]),DAY&&DAY.m]);
+/* 검토·승인 : 본인이 누른 때의 이름·시각만 저장한다. 화면을 연 뒤 기록이 바뀌었으면 저장하지 않고 다시 보여 준다 */
+async function sign(kind,undo){
+  const d=open,who=me(),t=kind==='reviewer'?'reviewed_at':'approved_at',word=kind==='reviewer'?'검토':'승인';
+  if(who!==(kind==='reviewer'?REVIEWER:APPROVER))return;
+  if(undo&&!confirm(d+' '+word+(kind==='reviewer'?'를':'을')+' 취소할까요?'))return;
+  const seen=shown();
+  document.querySelectorAll('.sign button').forEach(b=>b.disabled=true);
+  try{
+    await load();if(open!==d)return;
+    if(shown()!==seen){alert('화면을 연 뒤 이 날짜의 기록이 바뀌었습니다. 새로 불러온 내용을 확인한 뒤 다시 눌러 주세요.');return}
+    const ids=INS.filter(x=>x.inspection_date===d&&(undo?x[kind]===who:!x[kind])).map(x=>x.id);
+    const r=await api('qc_shipping_inspection?id=in.('+ids+')'+(undo?'&'+kind+'=eq.'+encodeURIComponent(who):'&'+kind+'=is.null'+(kind==='approver'?'&reviewer=not.is.null':'')),{method:'PATCH',body:JSON.stringify({[kind]:undo?null:who,[t]:undo?null:new Date().toISOString()})});
+    await load();
+    $('msg').textContent=d+' '+r.length+'건 '+word+(undo?' 취소':'')+'했습니다'+(r.length<ids.length?' — '+(ids.length-r.length)+'건은 그 사이 바뀌어 빠졌습니다':'');
+  }catch(e){alert(word+' 저장 실패: '+e.message);draw()}
+}
+$('days').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.day)openDay(b.dataset.day);
+  else if(b.dataset.m)$('m'+b.dataset.m).hidden=!$('m'+b.dataset.m).hidden;
+  else if(b.dataset.sign)sign(b.dataset.sign);
+  else if(b.dataset.undo)sign(b.dataset.undo,true);
+});
+$('days').addEventListener('change',async e=>{
+  const id=e.target.dataset.prod;if(!id)return;const v=e.target.value,x=INS.find(r=>String(r.id)===id);
+  if(!v||v>x.inspection_date){e.target.value=x.production_date_from||'';$('msg').textContent='생산일은 검사일('+x.inspection_date+')까지 고를 수 있습니다';return}
+  const b={production_date_from:v,production_date_to:v,lot_no:v.slice(2).replace(/-/g,'')};
+  try{await api('qc_shipping_inspection?id=eq.'+id,{method:'PATCH',body:JSON.stringify(b)});x.production_date_from=v;x.lot_no=b.lot_no;$('msg').textContent='생산일을 '+v+'(LOT '+b.lot_no+')로 고쳤습니다'}
+  catch(err){e.target.value=x.production_date_from||'';alert('생산일 저장 실패: '+err.message)}
+});
+$('todo').onchange=draw;
+$('to').value=today();$('from').value=addD(today(),-13);load();
+</script>
+</body>
+</html>
