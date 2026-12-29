@@ -11,7 +11,7 @@
 //  · openCamera    : 태블릿/웹캠으로 스캔 (html5-qrcode)
 //  · inspect       : IQC 판정·블랙리스트·중복·다른 호기·소진·작업 규격 확인
 //  · attach/detach : material_attachment 기록
-//  · queueMesInput : PIMMES 원소재 투입 대기(mes_material_input) 저장 → 사내 동기화 프로그램이 PIMMES 반영
+//  · queueMesInput : PIMMES 원소재 투입 대기(mes_material_input) 저장 → 그 호기 키오스크의 도우미가 [투입장착]을 대신 누름
 //  · mesNote       : 장착 완료 화면 안내 — PIMMES 로트가 아직 이 코일이 아니면 [원소재 투입]을 누르라고 알림
 //
 //  req(method, path, body) : 각 화면의 Supabase REST 호출 함수 (실패 시 throw, JSON 반환)
@@ -451,18 +451,22 @@
     if ((mat.coil_count || 1) <= 1) return lots[0] || mat.cert_heat || mat.heat_no || null;
     return null;   // 여러 코일 LOT 인데 코일 순번을 모름 (목록에서 터치 선택 등)
   }
-  /* 자동 투입 설정 (kv_store) : { mode:'on', machines:['007', …] }  machines 를 빼면 모든 설비
-     켜면 동기화 프로그램이 대기 목록을 읽어 PIMMES 에 넣는다. 설정이 없거나 못 읽으면 꺼진 것 → [원소재 투입]을 누르라고 안내 */
+  /* 자동 투입 (sql/kiosk_input_spec.md) : 키오스크 도우미가 대기 목록을 읽어 PIMMES [투입장착]을 대신 누른다
+     설정(kv_store) { mode:'on', machines:['007', …] } 이 켜져 있고(machines 를 빼면 모든 설비) 그 호기의 도우미가
+     지금 살아 있을 때만(kiosk_helper.active) 자동으로 본다. 하나라도 아니거나 못 읽으면 → [원소재 투입]을 누르라고 안내 */
   const LINK_KEY = 'mes_input_link_v1';
-  async function readLink(req) {
-    try { return ((await req('GET', `kv_store?select=value&key=eq.${LINK_KEY}`)) || [])[0].value || {}; } catch (e) { return {}; }
+  async function readAuto(req) {   // → 설비코드를 주면 지금 자동으로 들어가는지 답하는 함수
+    try {
+      const [kv, live] = await Promise.all([req('GET', `kv_store?select=value&key=eq.${LINK_KEY}`), req('GET', 'kiosk_helper?select=machine_code,active')]);
+      const v = kv[0].value;
+      return code => v.mode === 'on' && (!Array.isArray(v.machines) || v.machines.includes(code)) && live.some(h => h.machine_code === code && h.active === true);
+    } catch (e) { return () => false; }
   }
-  const linkOn = (v, code) => v.mode === 'on' && (!Array.isArray(v.machines) || v.machines.includes(code));
   async function queueMesInput(req, opt) {
     const { mat, machineName, attachRow, user, source } = opt;
     let mes = null, kg = null;   // 방금 읽은 PIMMES 로트 상태 · 이 코일의 입고 중량 (mesNote 가 사용)
     try {
-      const [ms, link] = await Promise.all([readMes(req, machineName), readLink(req)]);
+      const [ms, auto] = await Promise.all([readMes(req, machineName), readAuto(req)]);
       if (!ms) return { status: 'skip', msg: 'PIMMES 설비를 찾지 못함', mes: { k: 'none' } };
       const lot = coilLotOf(mat);
       let rcp = null;
@@ -481,7 +485,7 @@
         status: reason ? 'manual' : 'pending', error_msg: reason
       };
       const saved = await req('POST', 'mes_material_input', row);
-      return { status: row.status, msg: reason, row: Array.isArray(saved) ? saved[0] : saved, mes, kg, auto: !reason && linkOn(link, ms.machine_code) };
+      return { status: row.status, msg: reason, row: Array.isArray(saved) ? saved[0] : saved, mes, kg, auto: !reason && auto(ms.machine_code) };
     } catch (e) {
       console.warn('[PIMMES 투입 대기 저장 실패]', e);
       return { status: 'fail', msg: e.message, mes, kg };
@@ -559,12 +563,13 @@
   async function mesNote(req, mat, machineName, queued, cls) {
     const q = queued || {}, id = 'mesNote' + (++mesSeq), t0 = Date.now(), late = () => Date.now() - t0 > AUTO_LATE_MS;
     let s = q.mes || null, shown = false, left = MES_POLL_MAX, run = 0;
-    let auto = q.auto && q.row && q.row.id && s.k !== 'same' ? 'wait' : '', why = '';   // 자동 투입: wait → done, 안 되면 ''
+    let auto = q.auto && q.row && q.row.id && s.k !== 'same' ? 'wait' : '', why = '', hint = '';   // 자동 투입: wait → done, 안 되면 ''
     const load = async () => {
       if (auto) {
         try {
           const r = ((await req('GET', `mes_material_input?select=status,error_msg&id=eq.${q.row.id}`)) || [])[0] || {};
           if (r.status === 'synced') auto = 'done';
+          hint = r.status === 'pending' && r.error_msg || '';   // 한 번 해 봤지만 아직 못 넣은 까닭 (잠시 뒤 다시 한다)
           if (r.status !== 'manual' && r.status !== 'error') return;
           auto = ''; why = r.error_msg || '사유 없음';
         } catch (e) { return; }
@@ -581,7 +586,8 @@
       if (auto === 'done') return `<div class="${cls} ok">✅ MES 투입 완료</div>`;
       if (auto) {
         shown = true;
-        return `<div class="${cls} wait">⏳ ${late() ? 'MES 응답을 기다리는 중입니다<small>창을 닫아도 됩니다. MES가 살아나면 자동으로 들어갑니다</small>'
+        return `<div class="${cls} wait">⏳ ${hint ? `아직 MES에 넣지 못했습니다<small>${esc(hint)}<br>잠시 뒤 자동으로 다시 합니다. 창을 닫아도 됩니다</small>`
+          : late() ? 'MES 응답을 기다리는 중입니다<small>창을 닫아도 됩니다. MES가 살아나면 자동으로 들어갑니다</small>'
           : 'MES에 자동으로 투입하는 중입니다<small>[원소재 투입]을 누르지 않아도 됩니다</small>'}</div>`;
       }
       if (need()) { shown = true; return `<div class="${cls}">${mesNoteText(s)}${why ? `<small>자동 투입 안 됨: ${esc(why)}</small>` : ''}</div>`; }
