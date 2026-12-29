@@ -1,0 +1,101 @@
+diff --git a/index.html b/index.html
+index 17b5467..717fe9b 100644
+--- a/index.html
++++ b/index.html
+@@ -8,2 +8,3 @@
+      인터넷이 되는 환경이면 lib 로드 실패 시 자동으로 CDN 으로 폴백합니다. -->
++<script src="https://kimsanggi85-del.github.io/Daily-Production-Report/app_who.js?v=1" data-app="KPI관리"></script>
+ <script src="./lib/xlsx.full.min.js"></script>
+@@ -104,4 +105,4 @@ tr:hover td{background:#fafafa}
+ <div class="hdr">
+-  <h1>📊 IATF 16949 KPI 관리 <span style="font-size:11px;background:#fff;color:#0d47a1;padding:2px 8px;border-radius:10px;font-weight:700;vertical-align:middle;margin-left:6px">v2.0</span></h1>
+-  <p>제품설계 제외 · 프로세스별 성과지표 등록 · 실적관리 · 추이분석 <span style="opacity:.7;font-size:10px;margin-left:4px">build 2026-10-27</span></p>
++  <h1>📊 IATF 16949 KPI 관리 <span style="font-size:11px;background:#fff;color:#0d47a1;padding:2px 8px;border-radius:10px;font-weight:700;vertical-align:middle;margin-left:6px">v2.1</span></h1>
++  <p>제품설계 제외 · 프로세스별 성과지표 등록 · 실적관리 · 추이분석 <span style="opacity:.7;font-size:10px;margin-left:4px">build 2026-12-29</span> · <a style="color:#fff;font-size:12px" href="https://knagbyeongju-123.github.io/smtec_main2/app_change_view.html?app=KPI관리" target="_blank" rel="noopener" title="누가 언제 무엇을 바꿨는지 (새 창)">변경이력</a></p>
+ </div>
+@@ -5261,4 +5262,38 @@ window.qcaCloseModal=function(){
+ </script>
+-<script src="sf_kpi.js?v=20261203a"></script>
++<script src="sf_kpi.js?v=20261229a"></script>
+ <script>
++/* ===== 변경이력 (포털 > 앱 변경이력) =====
++   KPI 자료는 이력을 남기는 서버와 다른 곳에 있다 → 저장할 때 바뀌기 전 값을 모아 두었다가 저장에 성공하면 함께 보낸다.
++   이 과정이 실패해도 저장은 그대로 된다 */
++(function(){
++  const F=window.fetch;let Q=[],tm=0,MON={};
++  const read=async q=>{const r=await F(getSbUrl()+'/rest/v1/'+q,{headers:{'apikey':getSbKey(),'Authorization':'Bearer '+getSbKey()},signal:AbortSignal.timeout(4000)});if(!r.ok)throw new Error(r.status);return r.json()};
++  const nm=x=>x&&(x.kpi_id?{...x,kpi_name:(kpis.find(k=>k.id===x.kpi_id)||{}).kpi_name}:x);
++  const flush=()=>{const L=Q;Q=[];MON={};if(L.length)SFKPI.report(L)};
++  const add=(s,a,b)=>{Q.push({s,r:String((a||b).id||''),a:nm(a)||null,b:nm(b)||null});clearTimeout(tm);tm=setTimeout(flush,1500)};
++  addEventListener('pagehide',flush);
++  // 같은 달 실적을 여러 건 저장할 때는 그 달 자료를 한 번만 읽는다
++  const month=(y,m)=>MON[y+'-'+m]||(MON[y+'-'+m]=read('kpi_record?year=eq.'+y+'&month=eq.'+m));
++  window.fetch=async function(u,o){
++    const base=getSbUrl()+'/rest/v1/',m=(o&&o.method||'GET').toUpperCase();
++    if(m==='GET'||typeof u!=='string'||!u.startsWith(base+'kpi_'))return F(u,o);
++    const path=u.slice(base.length),tb=path.split('?')[0];let old=null,sent=[];
++    try{
++      if(m==='DELETE')o={...o,headers:{...o.headers,Prefer:'return=representation'}};   // 지운 내용을 돌려받는다
++      else{
++        sent=[].concat(JSON.parse(o.body));
++        if(m==='PATCH')old=await read(path);
++        else if(/on_conflict=/.test(path)&&tb==='kpi_record')old=(await Promise.all(sent.map(x=>month(x.year,x.month).then(L=>L.find(r=>r.kpi_id===x.kpi_id))))).filter(Boolean);
++      }
++    }catch(e){}
++    const r=await F(u,o);
++    if(r.ok)try{
++      const got=await r.clone().json().catch(()=>[]);
++      if(m==='DELETE')got.forEach(x=>add(tb,x,null));
++      else if(m==='PATCH')(old||[{id:(path.match(/[?&]id=eq\.(\d+)/)||[])[1],...Object.fromEntries(Object.keys(sent[0]).map(k=>[k,'(확인 못함)']))}]).forEach(x=>add(tb,x,{...x,...sent[0]}));
++      else (got.length?got:sent).forEach(x=>{const a=(old||[]).find(z=>z.kpi_id===x.kpi_id&&z.year===x.year&&z.month===x.month);add(tb,a,x)});
++    }catch(e){}
++    return r;
++  };
++})();
+ // ===== ★ 품질·생산 실적 SmartFactory 불러오기 (계산식: sf_kpi.js — 자동 등록 작업과 공용) =====
+diff --git a/sf_kpi.js b/sf_kpi.js
+index 3b66db9..e9301c3 100644
+--- a/sf_kpi.js
++++ b/sf_kpi.js
+@@ -211,2 +211,13 @@
+   }
++  /* 변경이력(포털 > 앱 변경이력)에 남긴다. rows = [{ s:표, r:번호, a:바꾸기 전, b:바꾼 뒤 }]
++     KPI 자료는 이력을 남기는 서버(SmartFactory)와 다른 곳에 있어 저장한 쪽이 전후를 보내 준다. 실패해도 저장에는 영향이 없다 */
++  async function report(rows) {
++    for (let i = 0; i < rows.length; i += 200) {
++      const body = JSON.stringify({ p: { rows: rows.slice(i, i + 200) } });
++      try {
++        await fetch(SF_URL + '/rest/v1/rpc/app_change_add', { method: 'POST', keepalive: body.length < 20000, body,
++          headers: { apikey: SF_KEY, Authorization: 'Bearer ' + SF_KEY, 'Content-Type': 'application/json' } });
++      } catch (e) { console.warn('변경이력 전송 실패', e.message); }
++    }
++  }
+   // KPI 화면 getMonthTarget 과 같은 규칙: monthly_targets 우선
+@@ -226,3 +237,3 @@
+     kpis.forEach(k => log('  · ' + k.id + ' ' + k.kpi_name + ' | 단위 ' + k.unit + ' | 목표 ' + k.target_value + ' | 경고 ' + k.alert_value + ' | ' + k.direction));
+-    const L = loader(), res = { saved: 0, same: 0, kept: 0, skipped: 0, lines: [] };
++    const L = loader(), res = { saved: 0, same: 0, kept: 0, skipped: 0, lines: [] }, hist = [];
+     const out = s => { res.lines.push(s); log(s); };
+@@ -230,3 +241,3 @@
+       const ym = ymOf(y, m);
+-      const recs = await kp('kpi_record?select=id,kpi_id,actual_value,note&year=eq.' + y + '&month=eq.' + m);
++      const recs = await kp('kpi_record?select=id,kpi_id,actual_value,target_value,note&year=eq.' + y + '&month=eq.' + m);
+       for (const k of kpis) {
+@@ -242,7 +253,10 @@
+         if (dry) continue;
+-        await kp('kpi_record?on_conflict=kpi_id,year,month', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+-          body: JSON.stringify({ kpi_id: k.id, year: y, month: m, actual_value: r.val, target_value: monthTarget(k, m), note }) });
++        const row = { kpi_id: k.id, year: y, month: m, actual_value: r.val, target_value: monthTarget(k, m), note };
++        await kp('kpi_record?on_conflict=kpi_id,year,month', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(row) });
+         res.saved++;
++        const nm = { kpi_name: k.kpi_name, year: y, month: m };
++        hist.push({ s: 'kpi_record', r: ex ? String(ex.id) : '', a: ex ? Object.assign({}, ex, nm) : null, b: Object.assign({}, ex, row, nm) });
+       }
+     }
++    await report(hist);
+     log('저장 ' + res.saved + ' / 변경없음 ' + res.same + ' / 직접입력 유지 ' + res.kept + ' / 건너뜀 ' + res.skipped);
+@@ -251,3 +265,3 @@
+ 
+-  G.SFKPI = { SF_URL, loader, computeKpi, deptOf, monthStats, calc, register };
++  G.SFKPI = { SF_URL, loader, computeKpi, deptOf, monthStats, calc, register, report };
+ })(typeof window !== 'undefined' ? window : globalThis);
