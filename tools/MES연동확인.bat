@@ -24,15 +24,15 @@ if not defined MLC_QUIET pause
 exit /b
 #==PY==#
 # -*- coding: utf-8 -*-
-# MES 연동 확인 도구 v1.0 (읽기 전용)
+# MES 연동 확인 도구 v1.1 (읽기 전용)
 #  QR 장착을 PIMMES 원소재 투입으로 자동 등록하려면 투입 표와 등록 방법을 알아야 한다.
 #  공장 PC 의 동기화 프로그램(mes_monitor.py)과 PIMMES 표 구조를 읽어 결과 파일 하나로 모은다.
 #  - 프로그램을 실행하거나 고치지 않는다. DB 는 읽기 전용 트랜잭션에서 SELECT 만 한다.
 #  - 비밀번호, 접속 계정, 접속 주소, 열쇠 값, 전화번호, 메일은 결과에 적지 않는다.
-import ast, base64, collections, configparser, datetime, json, os, platform, re, subprocess, sys, threading, time
+import ast, base64, collections, configparser, datetime, glob, json, os, platform, re, subprocess, sys, threading, time
 from urllib.parse import quote
 
-VER, OUTNAME, BUDGET = '1.0', 'MES연동확인_결과.txt', 200
+VER, OUTNAME, BUDGET = '1.1', 'MES연동확인_결과.txt', 200
 T0, WIN = time.time(), os.name == 'nt'
 sys.setrecursionlimit(8000)
 SELF = os.environ.get('MLC_SELF') or ''
@@ -419,7 +419,18 @@ def err(e):
     m = re.search(r'(?:ORA|DPY|DPI|TNS)-\d+', str(e))
     return scrub((m.group(0) + ' ' if m and m.group(0) not in t else '') + t)[:150]
 
-def open_db(logins, init):
+def clients(src, base):
+    """오라클 클라이언트 폴더 후보: 프로그램에 적힌 위치부터, 없으면 흔한 위치"""
+    pats = [x.replace('\\\\', '\\') for x in re.findall(r'''['"]([^'"\n]*(?:instant_?client|oraclient)[^'"\n]*)['"]''', src, re.I)]
+    pats += [d + x for d in ('C:\\', 'D:\\') for x in ('oracle\\instantclient*', 'instantclient*', 'oracle\\*\\instantclient*')] if WIN else []
+    pats += ['instantclient*'] + [os.path.join(os.environ[k], 'bin') for k in ('ORACLE_HOME',) if os.environ.get(k)]
+    out = []
+    for x in pats:
+        x = x if os.path.isabs(x) else os.path.join(base, x)
+        out += [d for d in sorted(glob.glob(x), reverse=True) if os.path.isdir(d) and d not in out]
+    return out
+
+def open_db(logins, init, homes=()):
     try: import oracledb as D
     except ImportError:
         try: import cx_Oracle as D
@@ -427,8 +438,12 @@ def open_db(logins, init):
     note, last = [], '접속 정보를 소스에서 찾지 못함'
     note.append(f"드라이버 {D.__name__} {getattr(D, '__version__', '')}")
     def thick(kw):
-        try: D.init_oracle_client(**kw); note.append('클라이언트 방식(thick)')
-        except Exception as e: note.append('클라이언트 준비 실패 ' + err(e))
+        """프로그램에 적힌 값 → 찾은 폴더 → 기본 위치 차례로 될 때까지"""
+        why = ''
+        for k in ([kw] if kw else []) + [{'lib_dir': d} for d in homes] + [{}]:
+            try: D.init_oracle_client(**k); note.append('클라이언트 방식(thick) ' + (k.get('lib_dir') or '')); return
+            except Exception as e: why = err(e)
+        note.append('클라이언트 준비 실패 ' + why)
     if init is not None: thick(init)
     for a in logins:
         for retry in (0, 1):
@@ -546,17 +561,19 @@ def db_report(db, src, got):
         part = names[i:i + 50]; ph = ','.join(f':n{j}' for j in range(len(part)))
         known += db.q('소스에 적힌 표', f"SELECT owner,object_name,object_type FROM all_objects WHERE object_name IN ({ph}) AND object_type IN ('TABLE','VIEW','SYNONYM') AND owner NOT IN {OWN}", **{f'n{j}': x for j, x in enumerate(part)})
     rep('\n동기화 프로그램이 쓰는 표'); table(known, ('OWNER', 'OBJECT_NAME', 'OBJECT_TYPE'))
+    shown, a = set(), {}                   # 이미 적은 프로시저·문장, 지금 걸린 코일
     if top:
         o, t = top['OWNER'], top['TABLE_NAME']
         rep(f"\n투입 표: {o}.{t} · 접속 계정이 표 주인과 {'같음' if o == me else '다름'}")
         table(db.q('내 권한', "SELECT privilege p FROM all_tab_privs WHERE table_schema=:o AND table_name=:t AND grantee IN (USER,'PUBLIC') UNION SELECT privilege FROM session_privs WHERE privilege IN ('INSERT ANY TABLE','UPDATE ANY TABLE','SELECT ANY DICTIONARY','SELECT ANY TABLE')", o=o, t=t), ('P',))
         head(f'6. 투입 표 {t} 구조'); cols = step(describe, db, o, t) or []
-        if cols: step(rel, db, o, t, cols)
-        step(code, db, o, t)
+        a = (step(rel, db, o, t, cols) if cols else None) or {}
+        step(code, db, o, t, shown)
     else:
         rep('  투입 표를 자동으로 찾지 못함 → 소스에 적힌 표의 칸을 모두 적음')
-    head('10. 소스에 적힌 표의 칸')
     done = {(top['OWNER'], top['TABLE_NAME'])} if top else set()
+    step(screen, db, known, (top['OWNER'], top['TABLE_NAME']) if top else None, a.get('MACHINE_CODE'), shown, done)
+    head('11. 소스에 적힌 표의 칸')
     for k in known[:40]:
         x = (k['OWNER'], k['OBJECT_NAME'])
         if k['OBJECT_TYPE'] != 'SYNONYM' and x not in done: done.add(x); step(describe, db, *x, False)
@@ -594,27 +611,76 @@ def rel(db, o, t, cols):
             if not ct: continue
             xs = db.q(k['TABLE_NAME'], f"SELECT {','.join(ident(x['COLUMN_NAME']) for x in ct)} FROM {ident(k['OWNER'])}.{ident(k['TABLE_NAME'])} WHERE {ident(k['COLUMN_NAME'])}=:v AND ROWNUM<=3", 3, v=str(v))
             for x in xs: rep(f"  {k['TABLE_NAME']}.{k['COLUMN_NAME']}: {line(x)}")
+    return a
 
-def code(db, o, t):
+def code(db, o, t, shown):
     head(f'9. {t} 를 쓰는 프로시저와 최근 실행된 문장')
     dep = db.q('의존 객체', "SELECT DISTINCT owner,name,type FROM all_dependencies WHERE referenced_name=:t AND type IN ('PROCEDURE','FUNCTION','PACKAGE BODY','PACKAGE','TRIGGER','VIEW') ORDER BY 1,2,3", 200, t=t)
     table(dep, ('OWNER', 'NAME', 'TYPE'))
-    size = 0
+    size, puts = 0, []
     for d in dep:
         if d['TYPE'] in ('VIEW', 'PACKAGE') or size > 400000: continue
         ls = db.q(d['NAME'], 'SELECT text FROM all_source WHERE owner=:o AND name=:nm AND type=:t ORDER BY line', 6000, o=d['OWNER'], nm=d['NAME'], t=d['TYPE'])
         s = ''.join(x['TEXT'] or '' for x in ls)
-        if re.search(r'\b(INSERT\s+INTO|UPDATE|MERGE\s+INTO)\s+(?:\w+\.)?"?' + re.escape(t) + r'\b', s, re.I): rep(f"\n-- {d['TYPE']} {d['OWNER']}.{d['NAME']}"); rep(s); size += len(s)
+        if re.search(r'\b(INSERT\s+INTO|UPDATE|MERGE\s+INTO)\s+(?:\w+\.)?"?' + re.escape(t) + r'\b', s, re.I): rep(f"\n-- {d['TYPE']} {d['OWNER']}.{d['NAME']}"); rep(s); size += len(s); shown.add((d['OWNER'], d['NAME'], d['TYPE']))
     rep('\n최근 실행된 저장·수정 문장 (V$SQL)')
-    ids = db.q('실행 문장', "SELECT * FROM (SELECT sql_id,command_type,module,executions,TO_CHAR(last_active_time,'MM-DD HH24:MI') at FROM v$sqlarea WHERE command_type IN (2,6,7,47,189) AND parsing_schema_name NOT IN " + OWN + " AND UPPER(sql_text) LIKE '%'||:t||'%' ORDER BY last_active_time DESC) WHERE ROWNUM<=40", 40, t=t)
+    ids = db.q('실행 문장', "SELECT * FROM (SELECT sql_id,command_type,module,executions,TO_CHAR(last_active_time,'MM-DD HH24:MI') at,TO_CHAR(last_active_time,'YYYYMMDDHH24MISS') ts FROM v$sqlarea WHERE command_type IN (2,6,7,47,189) AND parsing_schema_name NOT IN " + OWN + " AND UPPER(sql_text) LIKE '%'||:t||'%' ORDER BY last_active_time DESC) WHERE ROWNUM<=40", 40, t=t)
     for x in ids:
         f = db.q('문장', 'SELECT sql_fulltext FROM v$sqlarea WHERE sql_id=:i AND ROWNUM=1', 1, i=x['SQL_ID'])
         rep(f"-- {x['MODULE'] or '-'} · {x['EXECUTIONS']}회 · {x['AT']}"); rep('   ' + re.sub(r'\s+', ' ', str(f[0]['SQL_FULLTEXT']) if f else '')[:3000])
+        shown.add(x['SQL_ID'])
+        if x['COMMAND_TYPE'] in (2, 189) and f and re.search(r'\bINTO\s+(?:\w+\.)?"?' + re.escape(t) + r'\b', str(f[0]['SQL_FULLTEXT']), re.I): puts.append(x['TS'])
+    rep('\n투입 문장과 같은 때(앞뒤 5초) 실행된 저장·수정 문장 (V$SQL)')
+    for ts in puts[:2]:
+        for x in db.q('같은 때 문장', "SELECT * FROM (SELECT sql_id,module,executions,TO_CHAR(last_active_time,'MM-DD HH24:MI:SS') at,sql_text FROM v$sqlarea WHERE command_type IN (2,6,7,47,189) AND parsing_schema_name NOT IN " + OWN + " AND last_active_time BETWEEN TO_DATE(:a,'YYYYMMDDHH24MISS')-5/86400 AND TO_DATE(:a,'YYYYMMDDHH24MISS')+5/86400 ORDER BY last_active_time) WHERE ROWNUM<=40", 40, a=ts):
+            if x['SQL_ID'] in shown or 'python' in str(x['MODULE']).lower(): continue
+            shown.add(x['SQL_ID']); rep(f"-- {x['MODULE'] or '-'} · {x['EXECUTIONS']}회 · {x['AT']}"); rep('   ' + re.sub(r'\s+', ' ', str(x['SQL_TEXT']))[:1000])
     rep('\n번호를 만들거나 투입 표를 읽는 문장 (V$SQL)')
     for x in db.q('조회 문장', "SELECT * FROM (SELECT module,executions,sql_text FROM v$sqlarea WHERE command_type=3 AND parsing_schema_name NOT IN " + OWN + " AND (UPPER(sql_text) LIKE '%NEXTVAL%' OR (UPPER(sql_text) LIKE '%'||:t||'%' AND UPPER(sql_text) NOT LIKE '%ALL!_TAB%' ESCAPE '!')) ORDER BY CASE WHEN UPPER(sql_text) LIKE '%NEXTVAL%' OR UPPER(sql_text) LIKE '%MAX(%' THEN 0 ELSE 1 END, executions DESC) WHERE ROWNUM<=25", 25, t=t):
         if 'python' not in str(x['MODULE']).lower() and 'v$sqlarea' not in str(x['SQL_TEXT']).lower(): rep(f"-- {x['MODULE'] or '-'} · {x['EXECUTIONS']}회 : " + re.sub(r'\s+', ' ', str(x['SQL_TEXT']))[:900])
     rep('\n일련번호(시퀀스)')
     table(db.q('시퀀스', f'SELECT sequence_owner,sequence_name,last_number,increment_by,min_value,max_value,cycle_flag,cache_size FROM all_sequences WHERE sequence_owner NOT IN {OWN} ORDER BY 1,2', 300), ('SEQUENCE_OWNER', 'SEQUENCE_NAME', 'LAST_NUMBER', 'INCREMENT_BY', 'MIN_VALUE', 'MAX_VALUE', 'CYCLE_FLAG', 'CACHE_SIZE'))
+
+RAWCOL = 'RAW_MTL|HEAT_NO|LOTNO|ACTION_WEIGHT|REMAIN_WEIGHT|CUR_LOT|ISSUE_NO'
+def screen(db, known, main, mc, shown, done):
+    """키오스크가 지금 로트를 읽는 표: 투입하면 이 표도 함께 바뀌어야 한다 → 구조와 이 표를 고치는 곳을 모은다"""
+    head('10. 키오스크 상태 표 (지금 걸린 로트를 보여 주는 표)')
+    n = 0
+    for k in known:
+        o, t, y = k['OWNER'], k['OBJECT_NAME'], k['OBJECT_TYPE']
+        if y == 'SYNONYM':
+            b = db.q('동의어', 'SELECT s.table_owner o,s.table_name t,b.object_type y FROM all_synonyms s JOIN all_objects b ON b.owner=s.table_owner AND b.object_name=s.table_name WHERE s.owner=:o AND s.synonym_name=:t', 1, o=o, t=t)
+            if not b: continue
+            o, t, y = b[0]['O'], b[0]['T'], b[0]['Y']
+        if (o, t) == main or (o, t) in done: continue
+        cs = [x['COLUMN_NAME'] for x in db.q('칸', 'SELECT column_name FROM all_tab_columns WHERE owner=:o AND table_name=:t', 400, o=o, t=t)]
+        if 'MACHINE_CODE' not in cs or not any(re.match('CUR(R?(ENT|NET))?_', c) for c in cs): continue
+        n += 1; done.add((o, t)); rep(f"\n■ {o}.{t} · {'뷰' if y == 'VIEW' else '표'}")
+        cols = step(describe, db, o, t, y != 'VIEW') or []
+        table(db.q('내 권한', "SELECT privilege p FROM all_tab_privs WHERE table_schema=:o AND table_name=:t AND grantee IN (USER,'PUBLIC')", o=o, t=t), ('P',))
+        if y == 'VIEW':
+            v = db.q('뷰 내용', 'SELECT text FROM all_views WHERE owner=:o AND view_name=:t', 1, o=o, t=t)
+            rep('  · 뷰 내용'); rep(str(v[0]['TEXT']) if v else '  -')
+            rep('  · 뷰가 읽는 표'); table(db.q('뷰가 읽는 표', "SELECT referenced_owner o,referenced_name n,referenced_type y FROM all_dependencies WHERE owner=:o AND name=:t AND type='VIEW'", o=o, t=t), ('O', 'N', 'Y'))
+        if cols:
+            w = ' WHERE MACHINE_CODE=:m AND ROWNUM<=2' if mc else ' WHERE ROWNUM<=2'
+            rep(f"  · 지금 값{' (설비 ' + str(mc) + ')' if mc else ''}")
+            for r in db.q('지금 값', f"SELECT {','.join(ident(c) for c in cols)} FROM {ident(o)}.{ident(t)}{w}", 2, **({'m': mc} if mc else {})): rep('  ' + line(r))
+        put = re.compile(r'\b(INSERT\s+INTO|UPDATE|MERGE\s+INTO)\s+(?:\w+\.)?"?' + re.escape(t) + r'\b', re.I)
+        rep('  · 이 표의 로트를 고치는 프로시저·트리거'); size = 0
+        for d in db.q('고치는 곳', "SELECT DISTINCT owner,name,type FROM all_dependencies WHERE referenced_name=:t AND type IN ('PROCEDURE','FUNCTION','PACKAGE BODY','TRIGGER') ORDER BY 1,2,3", 200, t=t):
+            key = (d['OWNER'], d['NAME'], d['TYPE'])
+            if size > 300000: continue
+            s = ''.join(x['TEXT'] or '' for x in db.q(d['NAME'], 'SELECT text FROM all_source WHERE owner=:o AND name=:nm AND type=:t ORDER BY line', 6000, o=key[0], nm=key[1], t=key[2]))
+            if not (put.search(s) and re.search(RAWCOL, s, re.I)): rep(f"  (로트와 무관) {'.'.join(key[:2])}"); continue
+            rep(f"\n-- {key[2]} {key[0]}.{key[1]}" + (' (9번에 적음)' if key in shown else ''))
+            if key not in shown: shown.add(key); rep(s); size += len(s)
+        rep('  · 이 표의 로트를 고친 최근 문장 (V$SQL)')
+        for x in db.q('고친 문장', "SELECT * FROM (SELECT sql_id,module,executions,TO_CHAR(last_active_time,'MM-DD HH24:MI:SS') at,sql_text FROM v$sqlarea WHERE command_type IN (2,6,47,189) AND parsing_schema_name NOT IN " + OWN + " AND UPPER(sql_text) LIKE '%'||:t||'%' AND (UPPER(sql_text) LIKE '%RAW!_MTL%' ESCAPE '!' OR UPPER(sql_text) LIKE '%HEAT!_NO%' ESCAPE '!' OR UPPER(sql_text) LIKE '%LOT%' OR UPPER(sql_text) LIKE '%!_WEIGHT%' ESCAPE '!') ORDER BY last_active_time DESC) WHERE ROWNUM<=20", 20, t=t):
+            f = db.q('문장', 'SELECT sql_fulltext FROM v$sqlarea WHERE sql_id=:i AND ROWNUM=1', 1, i=x['SQL_ID'])
+            rep(f"-- {x['MODULE'] or '-'} · {x['EXECUTIONS']}회 · {x['AT']}" + (' (9번에 적음)' if x['SQL_ID'] in shown else ''))
+            if x['SQL_ID'] not in shown: shown.add(x['SQL_ID']); rep('   ' + re.sub(r'\s+', ' ', str(f[0]['SQL_FULLTEXT'] if f else x['SQL_TEXT']))[:3000])
+    if not n: rep('  소스에 적힌 표 중에서 찾지 못함')
 
 # ── 5. 실행 ───────────────────────────────────────────────────────────
 def related(main):
@@ -698,7 +764,7 @@ def main():
     for f in sorted(os.listdir(base))[:200]:
         p = os.path.join(base, f)
         if os.path.isfile(p): rep(f'  {f} · {os.path.getsize(p):,}바이트 · {datetime.datetime.fromtimestamp(os.path.getmtime(p)):%Y-%m-%d}')
-    logins, init, why = [], None, ''
+    logins, init, why, homes = [], None, '', []
     files = [mon] + list(related(mon))[:12]
     for _, c in run:
         for x in cmd_scripts(c):
@@ -706,6 +772,7 @@ def main():
             if os.path.isfile(x) and os.path.normcase(x) not in map(os.path.normcase, files) and not IS_MON.search(x) and re.search('raw_inventory|raw_use|raw_receipt|cx_Oracle|oracledb', read(x)): files.append(x)
     for p in files:
         if p.lower().endswith(('.py', '.pyw')):
+            homes += [d for d in clients(read(p), base) if d not in homes]
             try: a, i = find_login(read(p), base); logins += [x for x in a if x not in logins]; init = init if init is not None else i
             except Exception as e: why = f'{type(e).__name__}'
     head('3. 프로그램 내용')
@@ -717,7 +784,7 @@ def main():
     def dbstage():
         conn = None
         try:
-            conn, _, note = open_db(logins, init); rep(note + (f' · 소스 해석 {why}' if why else ''))
+            conn, _, note = open_db(logins, init, homes); rep(note + (f' · 소스 해석 {why}' if why else ''))
             got['conn'] = bool(conn)
             if conn: db_report(Db(conn), '\n'.join(read(p) for p in files), got)
         except Exception as e: rep(f'  중단: {type(e).__name__} {err(e)}')
