@@ -97,13 +97,15 @@
     return s.length > 600 ? s.slice(0, 600) + `…(${s.length}자)` : s;
   }
   // 출하 기록 테이블: 수정·삭제 요청에 작업자·화면을 실어 보내 DB(ship_change_log)가 변경 전 내용과 함께 남긴다
+  // 지우기는 모든 표에 싣는다: DB(keep.deleted_rows)가 지운 내용을 작업자·화면과 함께 보관한다 (되살리기: audit_view.html)
   const WHO_TABLES = ['shipment_history', 'shipment_work', 'move_history_tj'];
   function withWho(url, init, method) {
     try {
       if (method !== 'PATCH' && method !== 'DELETE' && method !== 'POST' && method !== 'PUT') return init;
       const U = new URL(url, location.href);
       if (U.origin !== new URL(MAIN_URL).origin) return init;
-      if (WHO_TABLES.indexOf(U.pathname.split('/rest/v1/')[1] || '') < 0) return init;
+      const t = U.pathname.split('/rest/v1/')[1] || '';
+      if (WHO_TABLES.indexOf(t) < 0 && !(t && method === 'DELETE') && t !== 'rpc/qc_delete_part') return init;
       const u = user();
       const h = new Headers((init && init.headers) || undefined);
       h.set('x-tj-user', encodeURIComponent(u ? u.name : '(미로그인)'));
@@ -111,11 +113,27 @@
       return Object.assign({}, init, { headers: h });
     } catch (_) { return init; }
   }
+  // 서버가 지우기를 거절했는데 알려주지 않는 화면이 있어 여기서도 알린다 (막아 둔 표 42501 · 한 번에 500건 초과 P0001)
+  function tellRefused(res) {
+    res.clone().json().then((j) => {
+      const msg = j.code === '42501' ? '이 기록은 지울 수 없게 막아 두었습니다. 지워야 하면 관리자에게 요청해 주세요.' : j.code === 'P0001' ? j.message : '';
+      if (!msg || !document.body) return;
+      let d = document.getElementById('tj-refused');
+      if (!d) {
+        d = document.createElement('div'); d.id = 'tj-refused'; d.onclick = () => d.remove();
+        d.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;z-index:2147483645;background:#b3261e;color:#fff;font:700 14px/1.5 'Malgun Gothic',sans-serif;padding:10px 16px;border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.35);cursor:pointer";
+        document.body.appendChild(d);
+      }
+      d.textContent = '❌ ' + msg;
+      clearTimeout(d.__t); d.__t = setTimeout(() => d.remove(), 12000);
+    }).catch(() => {});
+  }
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
     if (typeof input === 'string' && init) init = withWho(url, init, method);
     const p = origFetch(input, init);
+    if (method === 'DELETE' && url.indexOf('/rest/v1/') >= 0) p.then((res) => { if (!res.ok) tellRefused(res); }).catch(() => {});
     if (!SELF && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && url.indexOf('/rest/v1/') >= 0 && url.indexOf(AUDIT_URL) < 0) {
       let table = '', query = '';
       try { const U = new URL(url, location.href); table = U.pathname.split('/rest/v1/')[1] || ''; query = U.search.slice(0, 300); } catch (_) {}
