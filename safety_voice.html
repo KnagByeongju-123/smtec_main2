@@ -1251,7 +1251,17 @@ function dot(c){const d=$('syncDot');d.className=c;}
 async function pull(){
   const r=await fetch(`${SB_URL}/rest/v1/kv_store?key=eq.${KV_KEY}&select=value`,{headers:sbH});
   if(!r.ok)throw new Error('pull '+r.status);
-  const a=await r.json();return a[0]?a[0].value:null;
+  SV_RAW=await r.text();const a=JSON.parse(SV_RAW);return a[0]?a[0].value:null;
+}
+/* 방금 받은 서버 문서와 내용이 같은가 (저장한 기기 by·시각 at 은 빼고, 칸·줄 순서는 따지지 않는다) */
+let SV_RAW='';
+function sameDoc(a,b){
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  if(!Array.isArray(a)){const k=Object.keys(a).filter(x=>a[x]!==undefined);return k.length===Object.keys(b).length&&k.every(x=>sameDoc(a[x],b[x]));}
+  if(a.length!==b.length)return false;
+  const m=new Map(b.map(x=>[x&&x.id,x]));
+  return m.size===b.length&&!m.has(undefined)&&!m.has(null)?a.every(x=>m.has(x&&x.id)&&sameDoc(x,m.get(x.id))):a.every((x,i)=>sameDoc(x,b[i]));
 }
 function merge(sv){
   if(!sv)return;
@@ -1262,6 +1272,9 @@ function merge(sv){
 }
 async function push(){
   const body={key:KV_KEY,value:{v:1,ops:S.ops,ras:S.ras,tbms:S.tbms||[],docs:S.docs||[],recs:S.recs||[],del:S.del,cfg:S.cfg,cfgAt:S.cfgAt,by:DEV,at:now()},updated_at:new Date().toISOString()};
+  /* 서버와 다른 것이 없으면 올리지 않는다 — 켜 두기만 해도 1분마다 문서 전체(1.7MB)를 다시 올리던 것 */
+  const had=(JSON.parse(SV_RAW||'[]')[0]||{}).value,k=v=>Object.assign({},v,{by:0,at:0,del:[...(v.del||[])].sort()});
+  if(had&&sameDoc(k(body.value),k(had)))return;
   const r=await fetch(`${SB_URL}/rest/v1/kv_store`,{method:'POST',headers:Object.assign({Prefer:'resolution=merge-duplicates'},sbH),body:JSON.stringify(body)});
   if(!r.ok)throw new Error('push '+r.status);
 }
@@ -1455,8 +1468,11 @@ const RA_ROT={'ddfb020a0e25':90,'020e79ad893e':90,'3925fc81858b':90,'77cebda66ea
 function raRot(u){const m=String(u||'').match(/_([0-9a-f]{12})\.jpg/);return m&&RA_ROT[m[1]]||0;}
 function rotCss(v){return v?`transform:rotate(${v%1000}deg)${v>=1000?' scaleY(-1)':''};`:'';}
 /* 새 버전 알림 — 브라우저가 예전 화면을 쓰고 있으면 위에 띠를 띄움 */
-const TJ_VERSION='11.14-01:00';
-async function verCheck(){try{if(!/^https?:/.test(location.protocol))return;const t=await (await fetch(location.pathname+'?vc='+Date.now(),{cache:'no-store'})).text();const m=t.match(/const TJ_VERSION='([^']+)'/);if(!m||m[1]===TJ_VERSION||$('verBar'))return;
+const TJ_VERSION='12.29-10:00';
+/* 화면 파일의 올린 시각만 먼저 보고, 지금 열린 화면과 다를 때만 파일을 받아 버전을 확인한다 (전에는 3분마다 화면 파일 전체를 받았다) */
+let VC_AT=Date.parse(document.lastModified);
+async function verCheck(){try{if(!/^https?:/.test(location.protocol))return;const h=await fetch(location.pathname+'?vc='+Date.now(),{method:'HEAD',cache:'no-store'}),at=Date.parse(h.headers.get('last-modified')||'');if(at&&at===VC_AT)return;
+  const t=await (await fetch(location.pathname+'?vc='+Date.now(),{cache:'no-store'})).text();if(at)VC_AT=at;const m=t.match(/const TJ_VERSION='([^']+)'/);if(!m||m[1]===TJ_VERSION||$('verBar'))return;
   const b=document.createElement('div');b.id='verBar';b.style.cssText='position:fixed;left:0;right:0;top:0;z-index:9998;background:#b91c1c;color:#fff;padding:10px 14px;text-align:center;font-weight:700;font-size:14px;cursor:pointer';b.textContent='⚠ 새 버전('+m[1]+')이 있습니다. 지금 화면은 예전 버전('+TJ_VERSION+')입니다 — 여기를 눌러 새로고침하세요 (가져오기·올리기 전에 꼭!)';
   b.onclick=()=>{const u=new URL(location.href);u.searchParams.set('v',Date.now());location.replace(u.toString());};document.body.appendChild(b);}catch(e){}}
 setTimeout(verCheck,4000);setInterval(verCheck,180000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)verCheck();});

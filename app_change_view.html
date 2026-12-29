@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<script src="audit.js?v=12"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>앱 변경이력 v1.0</title>
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--ink:#1f2937;--mut:#6b7280;--line:#e5e7eb;--pri:#1d4ed8;--del:#b91c1c;--upd:#b45309;--ins:#047857}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px 'Malgun Gothic','Apple SD Gothic Neo',sans-serif}
+header{background:#0f172a;color:#fff;padding:14px 16px}
+header h1{margin:0;font-size:18px}
+header p{margin:4px 0 0;font-size:12px;color:#cbd5e1}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.bar label{font-size:12px;color:var(--mut)}
+.bar input,.bar select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff;color:inherit}
+.bar .ck{display:flex;align-items:center;gap:5px;font-size:13px;color:var(--ink)}
+.bar button{padding:7px 14px;border:0;border-radius:6px;background:var(--pri);color:#fff;font:inherit;cursor:pointer}
+.bar button.sub{background:#475569}
+#only{margin:12px 16px 0;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;font-size:13px}
+#only button{margin-left:8px;border:1px solid #d97706;background:#fff;color:#92400e;border-radius:6px;padding:4px 10px;font:inherit;cursor:pointer}
+.kpi{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px 0}
+.kpi div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 14px;min-width:92px}
+.kpi b{display:block;font-size:20px}
+.kpi span{font-size:12px;color:var(--mut)}
+#msg{padding:8px 16px 0;color:var(--mut);font-size:12px}
+.wrap{padding:12px 16px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;background:var(--card);min-width:900px}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top;font-size:13px}
+th{background:#f1f5f9;position:sticky;top:0}
+.op{font-weight:700;white-space:nowrap}
+.op.D{color:var(--del)}.op.U{color:var(--upd)}.op.I{color:var(--ins)}.op.X{color:var(--mut)}
+.chg{line-height:1.6;word-break:break-word}
+.chg s{color:var(--del)}.chg ins{color:var(--ins);text-decoration:none}
+.chg details{margin-top:4px}.chg summary{cursor:pointer;color:var(--pri)}
+.chg li{margin:4px 0}.chg ul{margin:4px 0 0;padding-left:18px}
+.mut{color:var(--mut);font-size:12px}
+button.tg{all:unset;cursor:pointer;font-weight:700}
+button.tg:hover{text-decoration:underline}button.tg:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+.none{text-align:center;color:var(--mut);padding:30px}
+.help{margin:0 16px 16px;padding:10px 12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;font-size:12px;line-height:1.7}
+@media(max-width:760px){
+  .bar input[type=date]{width:128px}.bar #q{flex:1 1 140px;min-width:0}
+  table{min-width:0;background:none}thead{display:none}
+  tr{display:flex;flex-wrap:wrap;gap:2px 10px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+  td{border:0;padding:0}td.w{flex:1 1 100%}td.none{flex:1 1 100%;padding:20px 0}
+}
+@media print{.bar,.help,#only button{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>📜 앱 변경이력</h1>
+  <p>생산일보·재고현황·금형정기점검·검교정 등 앱에서 바뀐 내용 (누가 · 언제 · 무엇을 · 바꾸기 전 → 후) — IATF 16949 7.5.3 기록관리</p>
+</header>
+<div class="bar">
+  <label for="from">기간</label><input type="date" id="from"> ~ <input type="date" id="to" aria-label="기간 끝">
+  <select id="app" aria-label="앱"><option value="">앱 전체</option></select>
+  <select id="op" aria-label="구분"><option value="">등록·수정·삭제</option><option value="U">수정만</option><option value="D">삭제만</option><option value="I">등록만</option></select>
+  <input id="who" placeholder="작업자" size="8" aria-label="작업자">
+  <input id="q" placeholder="품번·금형번호·내용 검색" size="18" aria-label="검색">
+  <label class="ck"><input type="checkbox" id="auto">자동 저장도 보기</label>
+  <button onclick="ONLY=null;load()">조회</button>
+  <button class="sub" onclick="csv()">CSV</button>
+</div>
+<div id="only" hidden></div>
+<div class="kpi" id="kpi"></div>
+<div id="msg" role="status"></div>
+<div class="wrap"><table><thead><tr><th style="width:136px">일시</th><th style="width:150px">앱 · 구역</th><th style="width:52px">구분</th><th style="width:84px">작업자</th><th style="width:220px">대상</th><th>바뀐 내용 (전 → 후)</th></tr></thead><tbody id="tb"></tbody></table></div>
+<div class="help">
+  · 앱에서 저장하는 순간 서버가 전후를 비교해 자동으로 남기며, 화면에서 고치거나 지울 수 없습니다.<br>
+  · <b>대상</b>을 누르면 그 기록 하나의 이력만 처음부터 볼 수 있습니다. 한 번에 20건 넘게 바뀐 저장은 한 줄로 묶고, <b>내용 보기</b>를 누르면 펼쳐집니다.<br>
+  · 작업자는 포털 로그인 이름입니다. <b>이름 없음</b>은 포털을 거치지 않고 앱을 바로 열어 저장한 경우, <b>(서버)</b>는 예약 작업, <b>(프로그램)</b>은 자동 연동입니다.<br>
+  · <b>자동 저장</b>은 사람이 누르지 않았는데 화면이 스스로 저장한 것(MES 연동 등)입니다. 비밀번호와 사진은 바뀌었다는 사실만 남습니다.
+</div>
+<script>
+const SB='https://omngtyewdaqpphnzeate.supabase.co/rest/v1/';
+const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tbmd0eWV3ZGFxcHBobnplYXRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4ODk4ODksImV4cCI6MjA5MDQ2NTg4OX0.Zxur3t02JHtOcXforCMSwO3i2mMaf5sViE0tXXUC0-s';
+const H={apikey:KEY,Authorization:'Bearer '+KEY};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const OP={I:'등록',U:'수정',D:'삭제',X:'비교 못함'};
+const APPS=['일일 생산일보','재고현황','금형정기점검','금형 위치 현황판','금형 QR','금형세팅표준','설비정기점검','검교정관리','유출불량관리','특별불량보고서','4M변경·초기유동관리','작업자 숙련도 평가','교육관리','3정5S','KPI관리'];
+
+/* ---------- 이름표 : 앱 화면에 보이는 이름 그대로 (여기 없는 칸은 저장된 이름 그대로 나온다) ---------- */
+const D=s=>Object.fromEntries(s.trim().split(/\s*,\s*/).map(x=>{const i=x.indexOf('=');return [x.slice(0,i).trim(),x.slice(i+1).trim()]}));
+// 구역 (문서·표 | 문서 안의 자리)
+const SEC=D(`
+tj_prod_daily_v1|recs=생산일보, tj_prod_daily_v1|fails=고장이력대장, tj_prod_daily_v1|issues=생산관리 이슈, tj_prod_daily_v1|rpt=월간 보고서, tj_prod_daily_v1|rel=신뢰성 목표, tj_prod_daily_v1|master=기준정보,
+tj_prod_daily_v1|master.items=품목 마스터, tj_prod_daily_v1|master.mcs=설비 목록, tj_prod_daily_v1|master.spmdb=SPM 기준, tj_prod_daily_v1|master.workers=작업자 목록, tj_prod_daily_v1|master.custs=고객사 목록, tj_prod_daily_v1|master.reasons=정지사유 목록,
+tj_prod_daily_v1|master.mesMc=MES 설비 연결, tj_prod_daily_v1|master.mesPn=MES 품번 연결, tj_prod_daily_v1|master.closeCfg=마감시각 기준, tj_prod_daily_v1|master.plan=월 생산계획, tj_prod_daily_v1|master.relTgt=신뢰성 목표,
+tj_raw_stock_v1|coils=원소재 코일, tj_raw_stock_v1|mled=원소재 입출고, tj_raw_stock_v1|bom=제품 소요량, tj_raw_stock_v1|spec=소재 규격, tj_raw_stock_v1|lotDate=소재 LOT 입고일, tj_raw_stock_v1|=원소재 설정, tj_cfg_v1|=재고 설정, tj_item_chk_v1|pns=품목 확인, tj_item_del_v1|=삭제한 품목,
+tj_longterm_chk_v1|tag=장기보관 표시, tj_longterm_chk_v1|insp=장기보관 점검, tj_month_close_v1|months=월마감, tj_sbc_atc_v1|=SBC 검사현황, tj_sbc_atc_v1|rows=SBC 검사현황, tj_sbc_ext_v1|hist=SBC 전공정이동표, tj_sbc_ext_v1|press=SBC 프레스 재고, tj_sbc_fc_v1|months=SBC 예상수량, tj_bk_po_v1|=부강 발주,
+stock_item|=품목대장, stock_ledger|=재고 전표(수기), calib:data|생산=생산 계측기, calib:data|품질=품질 계측기, calib:data|설계&개발=설계&개발 계측기, qc_instrument_uncertainty|=측정불확도,
+taejin_skill_obs_v21|evals=평가, taejin_skill_obs_v21|members=평가 사용자, taejin_skill_obs_v21|workers=작업자, eval_alarm_config|=알림 설정, tj_effect_eval_v1|recs=유효성 검증, tj_effect_eval_v1|cfg=설정, tj_effect_eval_v1|cfg.users=사용자, tj_effect_eval_v1|cfg.custs=고객사 목록,
+tj_setting_std_v1|machines=세팅표준, tj_setting_std_v1|reqs=수정요청, tj_setting_std_v1|checks=세팅 점검기록, patrol_3j5s_v1|months=월별 점검, patrol_3j5s_v1|issues=지적사항, patrol_3j5s_v1|cfg=알림 설정, patrol_3j5s_v1|bldgAreas=점검 구역,
+pm:safety_inspection_v1|items=법정 안전검사, pm:safety_inspection_v1|cfg=안전검사 설정, pm:ins_history_v1|=설비 수리이력, pm:pm_ntfy_cfg|=알림 설정, p_check_template|=점검표 양식, p_check_approval_route|=결재선,
+mold_periodic_v1|hist=정기점검 기록, mold_periodic_v1|grd=등급 평가, mold_periodic_v1|insp=고객사별 점검자, mold_periodic_v1|meta=금형 기본정보, mold_periodic_v1|molds=금형 목록, mold_periodic_v1|plan=점검 계획, mold_periodic_v1|shot=타발수, mold_periodic_v1|ntfy=알림 설정, mold_wash_v1|base=세척 기준, mold_wash_v1|hist=세척 기록,
+mold_loc_master_v1|=금형 위치, mold_loc_audit_v1|=월 실사, mold_loc_config_v1|=설정, mold_loc_config_v1|racks=보관장 목록, mold_loc_config_v1|machines=설비 목록, mold_loc_config_v1|auditors=실사 담당, mold_loc_rackmaster_v1|=보관장, mold_loc_history_v1|=이동 이력, mold_loc_mcstatus_v1|=설비 상태,
+mold_master|=금형 위치, repair_data|=금형 수리, 4m_iflow_v1|items=4M 변경, 4m_iflow_v1|checks=사내 4M 점검, 4m_iflow_v1|settings=알람 설정, 4m_iflow_v1|checkItems=점검 항목,
+tj_training_v1|plans=교육 계획, tj_training_v1|reports=교육 결과보고서, tj_training_v1|people=인원, tj_training_v1|meta=계획서 작성정보, tj_training_img_v1|=교육 사진, special_defect_reports|=특별불량 보고서,
+kpi_master|=KPI 항목, kpi_record|=KPI 실적, kpi_process|=프로세스, kpi_corrective_action|=시정조치`);
+const DOC=[[/^pm:eq_master_(\d+)/,'설비 목록 $1'],[/^pm:eq_plans_(\d+)/,'점검 계획 $1'],[/^pm:eq_checks_(\d+)/,'점검 완료 $1'],[/^pm:eq_notes_(\d+)/,'비고 $1'],[/^pm:INS_CHK_(.+)_(\d+)$/,'체크시트 $1 ($2)'],[/^pm:appr_sig_/,'결재 서명'],[/^pm:(cur_year|eq_years)/,'연도 설정'],[/^pm:/,''],[/^tj_training_scan_v1\|/,'교육 스캔본 ']];
+// 칸 : 공통 + 문서마다 다른 것
+const COM=D(`id=번호, no=번호, date=일자, d=일자, at=시각, ts=시각, by=이름, name=이름, note=비고, memo=메모, remark=비고, remarks=비고, status=상태, st=상태, year=연도, month=월, cust=고객사, customer=고객사, pn=품번, mn=금형번호, mc=설비, mno=호기, qty=수량, kind=구분, type=구분, title=제목, owner=담당, due=기한, act=조치 내용, detail=상세, ref=참조, auto=자동,
+created_at=등록 시각, sort_order=순서, sort=순서, is_active=사용, active=사용, use=사용, on=사용, enabled=사용, dept=부서, spec=규격, maker=제조회사, url=주소, topic=알림방, files=첨부 파일, img=사진, pin=비밀번호, src=출처`);
+const COL={
+tj_prod_daily_v1:D(`date=생산일자, proc=공정, name=품명, w1=작업자1, w2=작업자2, w3=작업자3, w4=작업자4, spm=SPM, work=근무시간(분), stop=정지시간(분), brk=휴식(분), qty=실적수량, ng=작업불량, ngp=시타발·검사폐기, reg=생등, mold=금형코드, fcnt=설비고장 건수, fmin=고장정지(분), sr=정지사유, note=특기사항, by=작성자, src=입력 방법, adj=조정 사유, mes=MES 수량, mesRun=MES 가동(분), workSrc=근무시간 기준, closeEnd=마감시각, single=단발, spmFix=SPM 고정,
+t1=발생 시각, t2=복구 시각, min=정지(분), sym=현상, cause=원인, act=조치 내용, part=부품, prev=재발방지, person=조치자, key=이슈 열쇠, due=기한, why=산출 근거, tgtOper=목표 가동율, tgtEff=목표 효율, tgtPpm=목표 PPM, exSum=요약, exNext=다음 달 계획, pad=마감시각 보정(분), tol=허용오차(분), unit=반올림 단위(분), tgt=목표수량, b=MTBF 목표, r=MTTR 목표`),
+tj_raw_stock_v1:D(`d=입고일자, n=비고, t=두께, w=폭, iq=수입검사, lc=보관위치, ms=성적서 번호, mt=재질, st=상태, wt=입고중량, cno=코일번호, sup=공급업체, due=사용연한 마감일, ins=검사일, cert=수입검사 번호, rno=MES 입고번호, rc=MES 소재, mes=MES 투입, lk=직접 고친 칸, uw=개당 소요량, net=순중량, lot=LOT, y=수율, k=구분, q=수량(kg), cid=코일 번호, uid=묶음 번호, freeMat=사급 소재, custRule=고객사 규칙, lifeRule=사용연한 규칙, iqcFrom=계산 시작일, baseSet=기준 설정 시각, supAlias=업체명 통일, msf=소재 안전재고`),
+'tj_raw_stock_v1|mled':D(`d=일자, n=비고`),
+tj_cfg_v1:D(`excl=관리 제외, inspOn=검사 연동, inspQty=검사수량 반영`),
+tj_month_close_v1:D(`q=총수량, amt=금액, cut=마감 기준일, at=마감 시각, by=마감자, raw=원소재, rawM=원소재(재질), rows=품목별 재고, docIn=사내 확정값, rawCu=원소재(고객사)`),
+tj_sbc_ext_v1:D(`d=기준일, tot=합계, wip=생산중, press=PRESS, heat=열처리, surf=표면처리, wait=검사대기, done=검사완료, m=기종, q=수량, w=중량, dn=검사완료, sheet=시트, file=파일, rows=내용`),tj_sbc_atc_v1:D(`m=기종, side=구분, wait=검사대기, done=검사완료, rows=내용`),tj_sbc_fc_v1:D(`rev=차수, base=기준일, rows=내용, ships=출하 계획, prev=이전 차수, file=파일, fileAt=파일 시각`),
+tj_longterm_chk_v1:D(`qty=수량, oldest=가장 오래된 일자, res=결과, chk=점검 항목`),
+stock_item:D(`nm=품명, sp=규격, un=단위, bx=박스단위, sf=안전재고, bs=기초재고, bd=기초일자, cu=고객사, lc=보관위치, wh=재고구분, al=별칭 품번, setx=세트 배수, setp=세트 부모, hide=숨김, base=원 품번, pair=짝 품번, price=단가`),
+stock_ledger:D(`src_key=전표 번호, led_date=일자, party=거래처, lot=LOT, by_name=입력자`),
+'calib:data':D(`buy=구입일자, loc=현재위치, name=품명, next=차기 검교정일자, calib=현 검교정일자, owner=담당자, serial=기기번호, disposal=폐기, cycle=교정주기(년), hist=교정 이력, moves=이동 이력`),
+qc_instrument_uncertainty:D(`serial=기기번호, instrument_name=품명, method_key=측정 방법, u_mm=불확도 U(mm), u_raw=불확도 원문, k=k, cal_date=교정일, cal_lab=교정기관, nominal=교정점, judge_off=판정 제외`),
+taejin_skill_obs_v21:D(`workerId=작업자, quarter=분기, proc=공정, ans=문항, score=점수, overall=Level, comment=평가자 의견, approver=승인자, approveDate=승인일, evalDate=평가일, evaluator=평가자, marks=관찰 항목, defect=불량 발생, result=판정, reMarks=재관찰 항목, reDefect=재관찰 불량, reResult=재관찰 판정, reComment=재관찰 의견, training=교육훈련일지, commentAuto=자동 의견, emp=사번, line=라인, role=권한, reason=교육 사유, trainer=교육자, method=교육 방법, content=교육 내용, hours=교육 시간, material=교재, verify=효과 확인, reobsDate=재관찰일, done=완료, doneDate=완료일, weak=취약 항목, prev=이전 평가, sv=문항 판`),
+tj_effect_eval_v1:D(`site=발생처, car=차종, part=품명(품번), occDate=발생일, qty=발생수량, doneDate=대책 완료일, dueDate=평가 예정일, cause=불량 발생내용·원인, action=개선 대책, chkDate=점검일, inspector=점검자, scores=평점, opinions=평가 의견, summary=종합의견, files=증빙자료, acts=후속조치, mons=재발 모니터링(개월), appr=결재, review=검토, approve=승인, editor=작성자, round=평가 차수, parent=이전 평가, legacy=엑셀 이관, monFrom=모니터링 시작, dueDays=평가 예정(대책 완료 후 일), n=이름, r=권한, a=이름, t=내용, ok=결과, custs=고객사 목록`),
+tj_setting_std_v1:D(`ton=톤, items=기종, name=기종명, dh=다이하이트, mat=재질, t=두께T, w=폭W, p=피치P, spm=최대SPM, itemName=기종명, itemId=기종 번호, by=이름, reason=사유, appBy=승인자, appTs=승인 시각, changes=변경 내용, payload=요청 내용, snapshot=당시 표준, std=표준 다이하이트, actual=실측 다이하이트, dev=편차, ok=합격, pStd=표준 피치, pAct=실측 피치, sStd=표준 SPM, sAct=실측 SPM, k=칸, ov=전, nv=후`),
+patrol_3j5s_v1:D(`date=점검일, done=점검 완료, marks=점검 결과, notes=지적 내용, manager=관리자, mgrAt=관리자 확인일, inspector=점검자, area=구역, bldg=동, grp=구분, item=항목, text=지적 내용, action=조치 내용, recheck=재확인일, redoAt=다시 점검, from=시작 시각, to=끝 시각, wk=평일만`),
+pm:D(`name=설비명, vol=권, grade=등급/횟수, improvement=비고, inspector=점검자, by=점검자, date=점검일, w2=2주차, w4=4주차, autoHistoryId=이력 번호, cat=검사 구분, mno=설비번호, cycle=주기(개월), place=설치장소, inDate=설치일, certDate=인증일, passNo=합격번호, lastDate=최근 검사일, nextDate=다음 검사일, issue=증상, work=작업 내용, worker=작업자, hours=시간, parts=부품, cost=비용, due_day=완료 기한일, notice_day=안내일, send_hour=보내는 시각, end_hour=끝 시각, ntfyOn=알림, ntfyTopic=알림방`),
+p_check_template:D(`code=양식 코드, name=양식 이름, source_table=자료 표, date_col=일자 칸, result_col=결과 칸, machine_col=설비 칸, inspector_col=점검자 칸, ng_count_col=NG 수 칸, memo_col=메모 칸, check_items=점검 항목, display_order=순서, source_url=화면 주소`),
+p_check_approval_route:D(`template_code=양식 코드, step1_name=1단계 이름, step1_role=1단계 역할, step1_pin=1단계 비밀번호, step2_name=2단계 이름, step2_role=2단계 역할, step2_pin=2단계 비밀번호, step3_name=3단계 이름, step3_role=3단계 역할, step3_pin=3단계 비밀번호, step4_name=4단계 이름, step4_role=4단계 역할, step4_pin=4단계 비밀번호`),
+mold_periodic_v1:D(`day=마지막 알림일, hour=보내는 시각, miss=미점검, over=초과, soon=임박, wover=세척 초과, wsoon=세척 임박, nobase=세척 기준 없음, items=알림 항목`),
+mold_loc:D(`loc=현재 위치, rack=보관장, at=이동 시각, by=작업자, fix=고정, inactive=비가동, inactiveAt=비가동 시각, inactiveBy=비가동 처리, inactiveNote=비가동 사유, ms=실사 불일치, msLoc=실사 위치, msRack=실사 보관장, msAt=실사 시각, msBy=실사자, msYm=실사 월, ym=실사 월, cd=계획일, cf=확인자, cfAt=확인 시각, cfLate=늦은 확인, miss=불일치, match=일치, total=전체, scope=범위, byProxy=대리 실사, cfProxy=대리 확인, planDay=실사일, fullMonths=전체 실사 월, main=정, sub=부, conf=확인자, cap=적재 수, code=보관장, desc=설명, zone=구역, m4=4M 변경, racks=보관장 목록, machines=설비 목록`),
+mold_master:D(`loc=현재 위치, rack=보관장, mismatch=실사 불일치, real_loc=실사 위치, real_rack=실사 보관장, mismatch_at=실사 시각, mismatch_by=실사자, mismatch_ym=실사 월`),
+repair_data:D(`mold_code=금형, stage=진행 단계, request_date=요청일, requester=요청자, assignee=수리 담당, repair_type=수리 유형, reason=사유, description=수리 내용, cost=비용, measure_before=수리 전 측정, measure_after=수리 후 측정, before_img=수리 전 사진, after_img=수리 후 사진`),
+'4m_iflow_v1':D(`cat=4M 구분, desc=변경 목적, part=품번/품명, vers=초기유동 검증, before=변경 전, after=변경 후, apply=적용일자, notify=고객통보일자, approve=고객승인일자, receipt=접수일자, mgmtNo=관리번호, apprType=승인 구분, apprState=승인 여부, legacy=이전 자료, due=검증 예정일, doneDate=검증 완료일, method=실시방법, outcome=실시결과, result=판정, verifier=검증자, line=대상 라인/공정, note=특이사항, cycle=점검 주기, qaLead=품질 책임, inspector=담당자, results=점검 결과, d1=1회 알람(일 전), d2=2회 알람(일 전), mails=알람 수신자, items=점검 항목, grp=구분`),
+tj_training_v1:D(`title=과정명, dept=소속, target=대상, lec=강사, inst=교육기관, when=교육일자 표기, due=실시 예정일, adhoc=수시 교육, man=완료 처리, d1=교육 시작일, d2=교육 종료일, tm=교육 시간, hrs=시간 수, wd=작성일자, att=참석자, cnt=참석 인원, body=교육 내용, purpose=교육 목적, apply=적용 계획, place=장소, planId=교육 계획, ev=효과성 평가, m=평가 방법, r=결과, ap=결재, sc=스캔본, arc=이전 자료, chk=확인 필요, n=이름, d=소속, p=직위, o=순서, w=작성, a=승인`),
+'tj_training_v1|meta':D(`r=검토`),'tj_training_v1|people':D(`r=권한, on=재직`),
+special_defect_reports:D(`doc_no=문서번호, write_date=작성일자, dept=발생부서, occur_date=발생일자, part_no=품번, lot_no=불량 LOT, qty=발생/점검수량, process=발생공정, grade=불량 등급, writer=작성자, claim_no=사내 관리번호, defect_desc=불량 현상, impact=영향도/손실, before_img=불량 사진, before_desc=불량 설명, cause_occur=발생 원인, cause_outflow=유출 원인, cause_4m=4M 분석, emergency=응급조치, emergency_date=응급조치일, actions=개선 대책, verify_method=검증 방법, before_ppm=개선 전 PPM, after_ppm=개선 후 PPM, verify_result=검증 결과, standardize=표준화, horizontal=수평전개, final_status=최종 처리 상태, close_date=완료일자, qa_verifier=품질팀 검증자, monitor_period=모니터링 기간, doc_revision=문서 개정, similar_check=유사품 확인, remarks=특이사항, approval_status=결재 상태, approval_step=결재 단계, approval_line=결재선`),
+kpi:D(`kpi_id=KPI 번호, kpi_name=KPI, process_id=프로세스 번호, unit=단위, direction=방향, target_value=목표값, alert_value=경고값, monthly_targets=월별 목표, monthly_alerts=월별 경고, iatf_clause=IATF 조항, description=설명, frequency=측정주기, actual_value=실적값, record_year=연도, record_month=월, cause=원인 분석, action_plan=개선대책, responsible=담당자, due_date=완료기한, action_result=조치결과, effect_check=효과확인, close_date=종결일`)};
+const RPT=[[/^an_(.*)/,'실적 분석 $1'],[/^pb(\d)_(.*)/,'문제점$1 $2'],[/^pa(\d)_(.*)/,'대책$1 $2'],[/^acT(\d)/,'개선 항목$1'],[/^acD(\d)/,'조치 내용$1'],[/^acW(\d)/,'담당/기한$1'],[/^staff_(.*)/,'작업자 인원 $1'],[/^night_(.*)/,'야간근무 $1'],[/^relD(\d)/,'설비 고장 원인$1'],[/^relW(\d)/,'설비 고장 담당$1'],[/^ngC(\d)/,'불량 원인$1'],[/^spC_(.*)/,'정지 분석 $1']];
+// 대상 이름을 만들 칸 (앞에서부터). 없으면 아래 공통 순서
+const TIT={'tj_prod_daily_v1|recs':'date mc pn','tj_prod_daily_v1|fails':'date mc sym','tj_prod_daily_v1|issues':'date kind title','tj_prod_daily_v1|master.items':'pn name','tj_prod_daily_v1|master.spmdb':'mc pn','tj_raw_stock_v1|coils':'cno mt sup','tj_raw_stock_v1|mled':'d k cno','tj_raw_stock_v1|bom':'pn mt','stock_item|':'pn nm','stock_ledger|':'led_date pn kind','taejin_skill_obs_v21|evals':'workerId year quarter','tj_effect_eval_v1|recs':'part cust occDate','tj_setting_std_v1|reqs':'mno itemName','tj_setting_std_v1|checks':'mno itemName','tj_setting_std_v1|machines':'no maker','patrol_3j5s_v1|issues':'month area item','mold_periodic_v1|hist':'품번 금형번호 점검일','mold_wash_v1|hist':'품번 금형번호 세척일','mold_loc_audit_v1|':'ym scope','4m_iflow_v1|items':'mgmtNo part','4m_iflow_v1|checks':'date line','tj_training_v1|plans':'year kind title','tj_training_v1|reports':'d1 title','special_defect_reports|':'doc_no customer part_no','repair_data|':'mold_code repair_type request_date','p_check_approval_route|':'template_code','kpi_record|':'kpi_name year month','kpi_corrective_action|':'kpi_name record_year record_month'};
+const ANY='품번 금형번호 pn mn cno name nm n title kpi_name code grp date'.split(' ');
+const WORD={halfly:'반기',yearly:'연간',monthly:'월간',quarterly:'분기',weekly:'주간',daily:'일일',skill:'숙련도',obs:'작업관찰',approved:'승인',pending:'대기',rejected:'반려',submitted:'제출',draft:'작성 중',done:'완료',retrain:'재교육',true:'예',false:'아니오',req:'요청',edit:'수정',add:'추가',del:'삭제',lower_better:'낮을수록 좋음',higher_better:'높을수록 좋음'};
+
+const fam=src=>src.startsWith('pm:')?'pm':src.startsWith('mold_loc_')?'mold_loc':src.startsWith('kpi_')?'kpi':src==='mold_wash_v1'?'mold_periodic_v1':src;
+function lb(src,sec,k){
+  const f=fam(src),a=COL[f+'|'+sec],b=COL[f];
+  if(a&&a[k])return a[k]; if(b&&b[k])return b[k]; if(COM[k])return COM[k];
+  if(f==='tj_prod_daily_v1')for(const [r,t] of RPT)if(r.test(k))return k.replace(r,t);
+  return WORD[k]||k;
+}
+// 칸 경로 : appr.review.by → 결재 › 검토 › 이름 · scores[9] → 평점 9
+const fld=(src,sec,p)=>(p.match(/\[[^\]]*\]|[^.[\]]+/g)||[]).map((x,i)=>x[0]==='['?' '+x.slice(1,-1):(i?' › ':'')+lb(src,sec,x)).join('')||'값';
+const p2=n=>String(n).padStart(2,'0');
+const kst=(t,s)=>{const d=new Date(new Date(t).getTime()+324e5);return `${d.getUTCFullYear()}-${p2(d.getUTCMonth()+1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`+(s?':'+p2(d.getUTCSeconds()):'')};
+function val(v,src,sec,lev){
+  if(v==null||v==='')return '빈칸';
+  if(typeof v==='string')return /^\d{4}-\d\d-\d\dT\d\d:\d\d.*Z$/.test(v)?kst(v):WORD[v]||v;
+  if(typeof v!=='object')return WORD[v]||String(v);
+  if(lev>2)return '…';
+  if(Array.isArray(v)){const L=v.slice(0,12).map(x=>val(x,src,sec,(lev||0)+1));return (L.join(' / ')||'빈칸')+(v.length>12?` 외 ${v.length-12}개`:'')}
+  return Object.entries(v).filter(([,x])=>x!=null&&x!==''&&x!==false).map(([k,x])=>lb(src,sec,k)+' '+val(x,src,sec,(lev||0)+1)).join(', ')||'빈칸';
+}
+const secName=r=>{const a=SEC[r.src+'|'+r.sec];if(a!=null)return a;let d='';for(const [re,t] of DOC)if(re.test(r.src)){const m=r.src.match(re);d=t?t.replace(/\$(\d)/g,(_,i)=>m[i]):r.src.slice(3);break}
+  const s=r.sec?(SEC[r.src+'|'+r.sec.split('.')[0]]||'')+' '+r.sec.split('.').slice(SEC[r.src+'|'+r.sec.split('.')[0]]?1:0).map(x=>lb(r.src,r.sec,x)).join(' › '):'';return (d+' '+s).trim()};
+let WK={};   // 숙련도 평가 : 작업자 번호 → 이름
+const word=v=>String(WK[v]||v).split('|').map(x=>WORD[x]||x).join(' · ');
+function title(r,l,rec){
+  l=l||{};const ks=(TIT[r.src+'|'+r.sec]||'').split(' ').filter(k=>l[k]!=null&&l[k]!=='');
+  const t=(ks.length?ks:ANY.filter(k=>l[k]!=null&&l[k]!=='').slice(0,2)).map(k=>word(l[k])).join(' · ');
+  return t||(rec?word(rec):'');
+}
+const line=(r,c)=>Object.entries(c||{}).map(([k,v])=>`${esc(fld(r.src,r.sec,k))}: <s>${esc(val(v[0],r.src,r.sec))}</s> → <ins>${esc(val(v[1],r.src,r.sec))}</ins>`).join('<br>');
+const flat=(r,o)=>Object.entries(o||{}).filter(([k,v])=>v!=null&&v!==''&&k!=='id').map(([k,v])=>`${k?esc(lb(r.src,r.sec,k))+': ':''}${esc(val(v,r.src,r.sec))}`).join(' · ');
+const body=(r,op,l,c)=>op==='U'?line(r,c):op==='D'?flat(r,c||l):flat(r,l&&Object.keys(l).length?l:c&&{'':(c['']||[])[1]});
+function detail(r){
+  if(r.op==='X')return `<span class="mut">저장은 됐지만 바뀐 내용을 비교하지 못했습니다 (${esc((r.ch||{}).사유||'')})</span>`;
+  if(r.n===1)return body(r,r.op,r.lab,r.ch);
+  const f=Object.entries(r.f||{}).sort((a,b)=>b[1]-a[1]).slice(0,8).map(([k,n])=>esc(fld(r.src,r.sec,k))+' '+n+'건').join(', ');
+  return `<b>${r.n.toLocaleString()}건을 한 번에 ${OP[r.op]}</b>${f?'<br>'+f:''}<details ontoggle="more(this,${r.id})"><summary>내용 보기</summary><div class="mut">불러오는 중…</div></details>`;
+}
+async function more(d,id){
+  if(!d.open||d.dataset.ok)return;d.dataset.ok=1;const box=d.querySelector('div'),r=ROWS.find(x=>x.id===id);
+  try{const j=await get(`app_change_log?select=recs:ch->recs&id=eq.${id}`),L=(j[0]||{}).recs||[];box.className='';
+    box.innerHTML='<ul>'+L.map(x=>`<li><b>${esc(title(r,x.l,x.r)||'-')}</b><br>${body(r,r.op,x.l,x.c)}</li>`).join('')+'</ul>'+(r.n>L.length?`<span class="mut">앞의 ${L.length}건만 남아 있습니다.</span>`:'');
+  }catch(e){box.textContent='불러오지 못했습니다: '+e.message;delete d.dataset.ok}
+}
+const text=h=>{const d=document.createElement('div');d.innerHTML=h.replace(/<br>/g,' / ');d.querySelectorAll('details').forEach(x=>x.remove());return d.textContent};
+
+/* ---------- 조회 ---------- */
+let ROWS=[],ONLY=null;
+const MAX=1000;
+async function get(q){const r=await fetch(SB+q,{headers:H});if(!r.ok){const t=await r.text();throw new Error(/57014|timeout/.test(t)?'자료가 많아 시간이 넘었습니다. 기간을 줄여 주세요.':r.status+' '+t.slice(0,150))}return r.json()}
+function filt(){
+  if(ONLY)return `&src=eq.${encodeURIComponent(ONLY.src)}&sec=eq.${encodeURIComponent(ONLY.sec)}&rec=eq.${encodeURIComponent(ONLY.rec)}`;
+  const day=(v,n)=>new Date(new Date(v+'T00:00:00+09:00').getTime()+n*864e5).toISOString(),e=s=>encodeURIComponent(s.replace(/[*%(),]/g,' ').trim());
+  let q=`&at=gte.${day($('from').value,0)}&at=lt.${day($('to').value,1)}`;
+  if($('app').value){const v=encodeURIComponent('"'+$('app').value+'"');q+=`&or=(app.eq.${v},page.eq.${v})`}   // 금형 QR에서 넣은 세척처럼, 다른 앱 자료를 그 앱에서 고친 것도 함께
+  if($('op').value)q+='&op=eq.'+$('op').value;
+  if($('who').value.trim())q+='&who=ilike.*'+e($('who').value)+'*';
+  if($('q').value.trim())q+='&txt=ilike.*'+e($('q').value.toLowerCase())+'*';
+  return q;
+}
+async function load(){
+  $('msg').textContent='조회 중…';
+  const q=filt(),A=!$('auto').checked&&!ONLY,no=A?'&how=is.null':'',s='app_change_log?select=id,at,app,src,sec,rec,op,n,lab,who,page,how';
+  try{
+    // 묶음(n>1)은 내용이 커서 요약만 받고, 펼칠 때 받는다
+    const [a,b,c]=await Promise.all([get(`${s},ch${q}${no}&n=eq.1&order=id.desc&limit=${MAX}`),get(`${s},f:ch->f${q}${no}&n=gt.1&order=id.desc&limit=${MAX}`),A?get(`app_change_log?select=id${q}&how=eq.auto&limit=${MAX}`):[]]);
+    ROWS=a.concat(b).sort((x,y)=>y.id-x.id).slice(0,MAX);
+    if(!Object.keys(WK).length&&ROWS.some(r=>r.src==='taejin_skill_obs_v21'))((await get('kv_store?select=w:value->workers&key=eq.taejin_skill_obs_v21'))[0].w||[]).forEach(w=>{WK[w.id]=w.name});
+    draw(c.length);
+  }catch(e){$('msg').textContent='조회 실패: '+e.message}
+}
+function draw(hid){
+  const n=o=>ROWS.filter(r=>r.op===o).reduce((s,r)=>s+r.n,0),no=ROWS.filter(r=>!r.who).length;
+  $('kpi').innerHTML=`<div><b>${ROWS.length}</b><span>저장 기록</span></div><div><b style="color:var(--upd)">${n('U').toLocaleString()}</b><span>수정한 건</span></div><div><b style="color:var(--del)">${n('D').toLocaleString()}</b><span>삭제한 건</span></div><div><b style="color:var(--ins)">${n('I').toLocaleString()}</b><span>등록한 건</span></div><div><b>${no}</b><span>이름 없음</span></div>`;
+  $('msg').textContent=(ROWS.length>=MAX?`가장 최근 ${MAX}줄만 보입니다 — 기간이나 앱을 좁혀 주세요. `:'')+(hid?`자동 저장 ${hid}${hid>=MAX?'줄 이상':'줄'}은 뺐습니다.`:'');
+  $('only').hidden=!ONLY;if(ONLY)$('only').innerHTML=`<b>${esc(ONLY.t)}</b> 기록 하나의 이력을 처음부터 보는 중입니다.<button onclick="ONLY=null;load()">전체로 돌아가기</button>`;
+  $('tb').innerHTML=ROWS.map((r,i)=>{const t=r.n>1?'':title(r,r.lab,r.rec),pg=r.page&&r.page!==r.app?r.page:'';
+    return `<tr><td>${kst(r.at,1)}</td><td>${esc(r.app)}<br><span class="mut">${esc(secName(r))}</span></td><td class="op ${r.op}">${OP[r.op]}</td><td>${r.who?esc(r.who):'<span class="mut">이름 없음</span>'}${r.how==='auto'?'<br><span class="mut">자동 저장</span>':''}${pg?`<br><span class="mut">${esc(pg)}</span>`:''}</td><td class="w">${t?(r.rec?`<button class="tg" title="이 기록의 이력만 보기" onclick="one(${i})">${esc(t)}</button>`:`<b>${esc(t)}</b>`):''}</td><td class="chg w">${detail(r)}</td></tr>`}).join('')||'<tr><td colspan="6" class="none">바뀐 기록이 없습니다</td></tr>';
+}
+function one(i){const r=ROWS[i];ONLY={src:r.src,sec:r.sec,rec:r.rec,t:secName(r)+' '+title(r,r.lab,r.rec)};load();scrollTo(0,0)}
+function csv(){
+  const L=[['일시','앱','구역','구분','건수','작업자','자동 저장','대상','내용']].concat(ROWS.map(r=>[kst(r.at,1),r.app,secName(r),OP[r.op],r.n,r.who||'이름 없음',r.how==='auto'?'자동':'',r.n>1?'':title(r,r.lab,r.rec),text(detail(r))]));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.map(x=>x.map(v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"').join(',')).join('\r\n')],{type:'text/csv'}));
+  a.download=`앱변경이력_${$('from').value}_${$('to').value}.csv`;a.click();
+}
+(function(){
+  $('app').insertAdjacentHTML('beforeend',APPS.map(a=>`<option>${esc(a)}</option>`).join(''));
+  const a=new URLSearchParams(location.search).get('app');if(APPS.includes(a))$('app').value=a;
+  const t=kst(Date.now()).slice(0,10);$('to').value=t;$('from').value=kst(Date.now()-6*864e5).slice(0,10);
+  ['who','q'].forEach(k=>$(k).addEventListener('keydown',e=>{if(e.key==='Enter'){ONLY=null;load()}}));
+  ['app','op','auto'].forEach(k=>$(k).addEventListener('change',()=>{ONLY=null;load()}));
+  load();
+})();
+</script>
+</body>
+</html>

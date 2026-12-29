@@ -6,6 +6,9 @@
 //              (종이·PDF 구분은 브라우저가 알려주지 않음 → 출력물 하단 표시로 추적)
 //              새 창(window.open)으로 만드는 인쇄 화면에도 같은 표시를 넣는다
 //   ④ 알림   : 화면이 ntfy.sh 로 보내는 알림을 서버로 넘겨 보내고, 못 가면 화면에 알린다 (기록: ntfy_status.html)
+//   ⑤ 이름   : 다른 주소의 앱(생산일보·재고현황 등)을 열 때 로그인한 이름을 넘겨 앱 변경이력에 남게 한다 (조회: app_change_view.html)
+//   ⑥ 문서   : kv_store 의 큰 문서는 서버에서 바뀌었을 때만 받고, 그대로면 이 기기에 보관한 것을 쓴다
+//   ⑦ 긴 조회: 1,000줄보다 많이 달라고 한 조회(limit=5000 등)는 끝까지 이어 받는다 (서버는 한 번에 1,000줄까지만 준다)
 //  사용자 : 포털(index.html) 로그인(localStorage 'esg_pin_auth') 을 그대로 쓰고,
 //           없으면 PIN 입력 (user_pin.pin_hash 대조). 로그인 없이는 인쇄 내용이 가려진다
 //  IP    : 기록 서버(Edge Function audit-log)가 요청 헤더에서 확인한다
@@ -88,7 +91,21 @@
       origFetch(AUDIT_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
     } catch (_) {}
   }
-  window.tjAudit = { send, user, device };
+  // ---------- ⑤ 다른 주소의 앱에 이름 넘기기 ----------
+  //  로그인 정보는 주소마다 따로 저장돼 앱에서는 보이지 않는다 → 앱을 열 때 주소 끝(#tj=)에 실어 보내면 앱(app_who.js)이 받고 지운다
+  const APPS = /^https:\/\/kimsanggi85-del\.github\.io\/(?!TJ-IATF|ESG_smart)/;
+  function carry(url) {
+    if (!APPS.test(url)) return url;
+    let guest = false; try { guest = sessionStorage.getItem('ESG_GUEST') === '1'; } catch (_) {}
+    const u = guest ? null : user(), [base, hash] = String(url).split('#');
+    const tj = 'tj=' + (u ? btoa(unescape(encodeURIComponent(u.name))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : '-');
+    return base + '#' + (hash || '').split('&').filter((x) => x && x.indexOf('tj=') !== 0).concat(tj).join('&');
+  }
+  ['pointerdown', 'click'].forEach((t) => document.addEventListener(t, (e) => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (a && APPS.test(a.href)) a.href = carry(a.href);
+  }, true));
+  window.tjAudit = { send, user, device, carry };
 
   // ---------- ② 수정 기록 (fetch 가로채기) ----------
   const edits = {};
@@ -99,7 +116,7 @@
   }
   // 출하 기록 테이블: 수정·삭제 요청에 작업자·화면을 실어 보내 DB(ship_change_log)가 변경 전 내용과 함께 남긴다
   // 지우기는 모든 표에 싣는다: DB(keep.deleted_rows)가 지운 내용을 작업자·화면과 함께 보관한다 (되살리기: audit_view.html)
-  const WHO_TABLES = ['shipment_history', 'shipment_work', 'move_history_tj'];
+  const WHO_TABLES = ['shipment_history', 'shipment_work', 'move_history_tj', 'rpc/app_change_add'];
   function withWho(url, init, method) {
     try {
       if (method !== 'PATCH' && method !== 'DELETE' && method !== 'POST' && method !== 'PUT') return init;
@@ -206,9 +223,88 @@
     if (r.held) { if (test) note(`⏸ 「${p.topic}」 방은 알림 발송 현황에서 꺼 두었습니다`); } else follow(r.id, p.topic, test);
     return J({ id: String(r.id), event: 'message', topic: p.topic }, 200);
   }
+  // ---------- ⑥ 문서는 바뀌었을 때만 받는다 ---------- (다른 주소의 앱은 app_who.js 에 같은 것이 있다)
+  //   앱들은 문서(kv_store)를 열 때마다·1~5분마다 통째로 다시 받는다. 서버의 행 번호(xmin)는 저장할 때마다 바뀌므로 그것만 먼저 물어보고,
+  //   지난번과 같으면 이 기기에 보관해 둔 것을 그대로 돌려준다. 앱이 보기에는 서버에서 받은 것과 같다. 보관을 못 하거나 확인이 안 되면 예전처럼 받는다.
+  const DOC = MAIN_URL + '/rest/v1/kv_store?', BIG = 8000, kept = new Map();
+  const ROW = /,"_x":"(\d+)"\}(?=, \n \{|\]$)/g;                       // 행 끝에 붙여 받은 행 번호 (문서 안의 글자에는 진짜 줄바꿈이 없어 겹치지 않는다)
+  const shelf = (mode, fn) => new Promise((ok) => {                    // 기기 보관함 (IndexedDB) — 막혀 있거나 답이 없으면 undefined
+    setTimeout(ok, 1500);
+    try {
+      const o = indexedDB.open('tj_doc', 1);
+      o.onupgradeneeded = () => o.result.createObjectStore('d');
+      o.onerror = () => ok();
+      o.onsuccess = () => {
+        const db = o.result, end = (v) => { db.close(); ok(v); };
+        try { const t = db.transaction('d', mode), q = fn(t.objectStore('d')); t.oncomplete = () => end(q.result); t.onerror = t.onabort = () => end(); } catch (_) { end(); }
+      };
+    } catch (_) { ok(); }
+  });
+  const store = (v, url) => shelf('readwrite', (s) => {                // 보관은 60개까지 (날짜별 문서가 끝없이 쌓이지 않게, 넘으면 비우고 새로 시작)
+    const c = s.count();
+    c.onsuccess = () => { if (c.result > 60) s.clear(); s.put(v, url); };
+    return c;
+  });
+  async function doc(url, init) {
+    const ask = (cols) => origFetch(url.replace(/([?&]select=)([^&]*)/, (_, a, b) => a + cols(b)), init);
+    const answer = (body) => new Response(body, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+    if (!kept.has(url)) kept.set(url, (await shelf('readonly', (s) => s.get(url))) || null);
+    const k = kept.get(url);
+    if (k) {
+      const r = await ask(() => '_x:xmin');
+      if (r.ok && ((await r.text()).match(/\d+(?="\})/g) || []).sort().join() === k.no) return answer(k.body);
+    }
+    const r = await ask((cols) => cols + ',_x:xmin');
+    if (!r.ok) return origFetch(url, init);
+    const no = [], body = (await r.text()).replace(ROW, (_, n) => { no.push(n); return '}'; });
+    if (body.length >= BIG && no.length) { const v = { no: no.sort().join(), body }; kept.set(url, v); store(v, url); }
+    else if (k) { kept.set(url, null); shelf('readwrite', (s) => s.delete(url)); }
+    return answer(body);
+  }
+  function isDoc(url, init) {
+    if (url.indexOf(DOC) !== 0) return false;
+    const q = new URLSearchParams(url.slice(DOC.length)), h = new Headers(init && init.headers);
+    return (q.get('select') || '').split(',').includes('value') && !h.has('range') && !h.has('prefer') && !/vnd\.pgrst/.test(h.get('accept') || '');
+  }
+  // ---------- ⑦ 1,000줄이 넘는 조회는 끝까지 이어 받는다 ----------
+  //   서버는 limit 을 얼마로 주든 한 번에 1,000줄까지만 준다. limit=5000 으로 물은 화면은 나머지가 말없이 빠져 기간 조회·엑셀·합계·백업이 적게 나왔다.
+  //   첫 답이 1,000줄로 꽉 찼을 때만, 차례가 한 가지로 정해지게(끝에 id, id 가 없으면 받은 열 전부) 하여 물은 만큼 다시 받는다. 중간에 실패하면 실패로 돌려준다.
+  const FULL = 1000;
+  const isFull = (r) => { const m = /^(\d+)-(\d+)\//.exec(r.headers.get('content-range') || ''); return r.ok && !!m && m[2] - m[1] + 1 >= FULL; };
+  function isLong(url, init) {
+    const m = /[?&]limit=(\d+)/.exec(url);
+    if (!m || +m[1] <= FULL || !/\/rest\/v1\/(?!rpc\/)/.test(url)) return false;
+    const h = new Headers(init && init.headers);
+    return !h.has('range') && !/count=/.test(h.get('prefer') || '') && !/vnd\.pgrst/.test(h.get('accept') || '');
+  }
+  async function long(url, init) {
+    const first = await origFetch(url, init);
+    if (!isFull(first)) return first;
+    const row = (await first.clone().json())[0], keys = 'id' in row ? ['id'] : Object.keys(row);
+    if (keys.some((k) => row[k] && typeof row[k] === 'object')) return first;
+    const U = new URL(url, location.href), q = U.searchParams, limit = +q.get('limit'), from = +q.get('offset') || 0, h = new Headers(init && init.headers);
+    q.set('order', [q.get('order')].concat(keys).filter(Boolean).join(','));
+    h.set('prefer', [h.get('prefer'), 'count=exact'].filter(Boolean).join(','));
+    const total = (r) => +(r.headers.get('content-range') || '').split('/')[1];
+    const page = (n) => { q.set('offset', from + n); q.set('limit', Math.min(FULL, limit - n)); return origFetch(U.href, Object.assign({}, init, { headers: h })); };
+    for (let t = 0; ; t++) {
+      const got = [await page(0)], all = total(got[0]), end = Math.min(limit, all - from);
+      for (let n = FULL; n < end; n += 4 * FULL) got.push(...await Promise.all([0, 1, 2, 3].map((i) => n + i * FULL).filter((m) => m < end).map(page)));
+      const bad = got.find((r) => !r.ok && r.status !== 416);
+      if (bad) return bad.status === 400 ? first : bad;
+      // 받는 사이 다른 곳에서 줄을 넣거나 지우면 쪽이 밀려 겹치거나 빠진다 — 쪽마다 받은 총 건수가 모두 같을 때만 쓰고, 다르면 두 번까지 다시 받는다
+      if (t < 2 && got.some((r) => total(r) !== all)) continue;
+      const out = [];
+      for (const r of got) { const x = r.ok ? (await r.text()).trim().slice(1, -1).trim() : ''; if (x) out.push(x); }
+      return new Response('[' + out.join(',') + ']', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+    }
+  }
+
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (method === 'GET' && typeof input === 'string' && isDoc(url, init)) return doc(url, init);
+    if (method === 'GET' && typeof input === 'string' && isLong(url, init)) return long(url, init);
     if (NTFY.test(url) && init && (method === 'POST' || method === 'PUT')) return viaServer(url, init);
     if (typeof input === 'string' && init) init = withWho(url, init, method);
     const p = origFetch(input, init);
@@ -363,7 +459,8 @@
   // 새 창 인쇄: window.open 으로 연 같은 출처 창의 print() 와 Ctrl+P 를 잡는다
   const origOpen = window.open;
   window.open = function () {
-    const w = origOpen.apply(window, arguments);
+    const args = [].slice.call(arguments); args[0] = carry(args[0]);
+    const w = origOpen.apply(window, args);
     try {
       if (w) {
         const hook = () => {

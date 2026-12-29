@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <script src="audit.js?v=7"></script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>품질 DX 통합 v1.3</title>
+<title>품질 DX 통합 v1.4</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <style>
 :root{
@@ -217,7 +217,7 @@ svg text{font-family:inherit}
   <div class="ttl"><b id="mTitle">품질 DX 통합</b><small>태진다이텍 품질관리</small></div><span class="syncdot" id="mSync"></span></div>
 <div id="mScrim" onclick="navOpen(false)"></div>
 <nav>
-  <div class="brand"><b>품질 DX 통합</b><span>태진다이텍 · v1.3</span><button class="x" type="button" onclick="navOpen(false)">✕</button></div>
+  <div class="brand"><b>품질 DX 통합</b><span>태진다이텍 · v1.4</span><button class="x" type="button" onclick="navOpen(false)">✕</button></div>
   <a data-p="home" onclick="go('home')"><i>🏠</i>홈 대시보드</a>
   <a data-p="spc" onclick="go('spc')"><i>📈</i>SPC 자동판정</a>
   <a data-p="fmea" onclick="go('fmea')"><i>🧩</i>PFMEA·관리계획서</a>
@@ -361,7 +361,7 @@ svg text{font-family:inherit}
 <script>
 'use strict';
 /* ═══════════ 설정 · 공통 ═══════════ */
-const APP_VER='v1.3';
+const APP_VER='v1.4';
 const KV_KEY='tj_quality_dx_v1';
 const LS_DATA='tj_quality_dx_v1_local';
 const LS_CFG='tj_quality_dx_cfg';
@@ -396,7 +396,7 @@ function embQuery(path){
       if(op==='is')return val==='null'?x==null:String(x)===val;
       const y=embVal(val,x);const c=embCmp(x,y);
       return op==='eq'?(x===y||String(x)===String(y)):op==='neq'?String(x)!==String(y):op==='gte'?x!=null&&c>=0:op==='lte'?x!=null&&c<=0:op==='gt'?x!=null&&c>0:op==='lt'?x!=null&&c<0:true})});
-  if(order){const [col,dir]=order.split('.');rows.sort((a,b)=>embCmp(a[col],b[col])*(dir==='desc'?-1:1))}
+  if(order){const [col,dir]=order.split(',')[0].split('.');rows.sort((a,b)=>embCmp(a[col],b[col])*(dir==='desc'?-1:1))}
   if(offset)rows=rows.slice(offset);if(limit!=null)rows=rows.slice(0,limit);
   return rows.map(r=>Object.assign({},r));
 }
@@ -425,16 +425,24 @@ async function sbGet(path){
   if(!r.ok)throw new Error(path.split('?')[0]+' '+r.status);
   return r.json();
 }
-/* 1,000행 페이징 fetchAll */
+/* 1,000행 페이징 fetchAll — 첫 쪽이 꽉 차면 나머지는 4쪽씩 함께 받는다 (쪽끼리 겹치거나 빠지지 않게 order 는 한 줄로 정해지는 열까지 적는다) */
 async function fetchAll(table,query){
-  const out=[];const PG=1000;
-  for(let off=0;off<200000;off+=PG){
-    const q=(query?query+'&':'')+'limit='+PG+'&offset='+off;
-    const rows=await sbGet(table+'?'+q);
-    out.push(...rows);
-    if(rows.length<PG)break;
+  const PG=1000,page=off=>sbGet(table+'?'+(query?query+'&':'')+'limit='+PG+'&offset='+off);
+  const out=await page(0);let last=out;
+  for(let off=PG;last.length===PG;off+=4*PG){
+    const P=await Promise.all([0,1,2,3].map(i=>page(off+i*PG)));
+    P.forEach(r=>out.push(...r));last=P[3];
   }
   return out;
+}
+/* 설비 가동시간 전체 + 고장 정지(UL-A002)가 있는 날의 정지 기록 — 전에는 모든 날의 정지 기록을 통째로 받았다 */
+async function fetchDowntime(){
+  if(isEmbed())return fetchAll('daily_downtime','select=ymd,machine_code,machine_name,run_min,stop_events&order=ymd');
+  const [run,brk]=await Promise.all([
+    fetchAll('daily_downtime','select=id,ymd,machine_code,run_min&order=ymd,id'),
+    fetchAll('daily_downtime','select=id,stop_events&stop_events=cs.'+encodeURIComponent('[{"code":"UL-A002"}]')+'&order=id')]);
+  const ev=new Map(brk.map(r=>[r.id,r.stop_events]));run.forEach(r=>r.stop_events=ev.get(r.id)||[]);
+  return run;
 }
 async function kvRead(key){
   if(isEmbed()){if(key===KV_KEY)return null;const v=SNAP.kv[key];return v==null?null:JSON.parse(JSON.stringify(v))}
@@ -1091,16 +1099,16 @@ async function loadCross(force){
   try{
     await loadMcMap();
     const [dp,dh,sl,molds,ic,pc,ms,setv]=await Promise.all([
-      fetchAll('daily_production',`select=ymd,machine_code,item_code,item_name,mold_code,shot_qty,normal_shot,abnormal_shot,unit_per_qty,heat_nos&ymd=gte.${F}&ymd=lte.${T}&order=ymd`),
-      fetchAll('defect_history',`select=defect_date,model_name,customer,defect_type,qty&defect_date=gte.${F}&defect_date=lte.${T}`),
-      fetchAll('stock_ledger',`select=led_date,pn,kind,qty&led_date=gte.${F}&led_date=lte.${T}&kind=in.(불량폐기,검사폐기,생산입고)`),
+      fetchAll('daily_production',`select=ymd,machine_code,item_code,item_name,mold_code,shot_qty,normal_shot,abnormal_shot,unit_per_qty,heat_nos&ymd=gte.${F}&ymd=lte.${T}&order=ymd,machine_code,item_code`),
+      fetchAll('defect_history',`select=defect_date,model_name,customer,defect_type,qty&defect_date=gte.${F}&defect_date=lte.${T}&order=id`),
+      fetchAll('stock_ledger',`select=led_date,pn,kind,qty&led_date=gte.${F}&led_date=lte.${T}&kind=in.(불량폐기,검사폐기,생산입고)&order=src_key`),
       fetchAll('mold_db','select=mold_code,mold_name,shot_count,max_shots,status'),
       fetchAll('inspection_certs','select=heat_no,supplier,material_type,thickness'),
-      fetchAll('production_close',`select=ymd,machine_code,item_code,mes_qty,actual_qty,diff_qty&ymd=gte.${F}&ymd=lte.${T}`),
+      fetchAll('production_close',`select=ymd,machine_code,item_code,mes_qty,actual_qty,diff_qty&ymd=gte.${F}&ymd=lte.${T}&order=ymd,machine_code,item_code`),
       sbGet('machine_status?select=machine_code,machine_name,machine_status,current_item_code,heat_no'),
       kvRead('tj_setting_std_v1').catch(()=>null)]);
     // 금형 shot 이후 누적(생산일 기준 수명 역산)용 전체 이력
-    const dpAll=await fetchAll('daily_production',`select=ymd,mold_code,shot_qty&ymd=gte.${F}`);
+    const dpAll=await fetchAll('daily_production',`select=ymd,mold_code,shot_qty&ymd=gte.${F}&order=ymd,machine_code,item_code`);
     CROSS={F,T,dp,dh,sl,molds,ic,pc,ms,setLogs:(setv&&setv.logs)||[],dpAll};
     renderCross();
   }catch(e){$('cxSrc').innerHTML='<div class="warnbox">조회 실패: '+esc(e.message)+'</div>'}
@@ -1203,8 +1211,8 @@ async function loadPred(force){
     const [molds,rep,dp,dd,mh]=await Promise.all([
       fetchAll('mold_db','select=mold_code,mold_name,customer,status,shot_count,max_shots,last_repair'),
       fetchAll('repair_data','select=mold_code,request_date,repair_type,reason&order=request_date'),
-      fetchAll('daily_production','select=ymd,mold_code,machine_code,shot_qty&order=ymd'),
-      fetchAll('daily_downtime','select=ymd,machine_code,machine_name,run_min,stop_events&order=ymd'),
+      fetchAll('daily_production','select=ymd,mold_code,machine_code,shot_qty&order=ymd,machine_code,item_code'),
+      fetchDowntime(),
       kvRead('pm:maint_history').catch(()=>[])]);
     PRED=calcPred(molds,rep,dp,dd,mh||[]);renderPred();renderHome();return PRED;
   }catch(e){$('pdMoldNote').innerHTML='<span style="color:var(--red)">조회 실패: '+esc(e.message)+'</span>';return null}

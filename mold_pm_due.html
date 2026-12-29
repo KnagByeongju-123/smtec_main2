@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>금형 예방점검 도래 v1.8</title>
+<title>금형 예방점검 도래 v1.9</title>
 <!-- 금형 예방점검(연마·키카펀치·부품교체·수리·세척·정기보전) 타발수 도래 — 마감수량 기준
      타발수: view mold_shot_daily.shot_qty (현장 마감수량 → 투입 기록 → 일보 → MES 순, 카운터 고장 호기 47·48은 생산일보)
      점검 이력: mold_pm_check (checked_at = KST 현지시각, 삭제는 del=true) · 주기: mold_pm_cycle · 금형 세척관리(kv mold_clean_v1) 세척 이력도 세척 점검으로 읽는다
@@ -187,14 +187,18 @@ function addDays(s,n){const d=new Date(+s.slice(0,4),+s.slice(5,7)-1,+s.slice(8,
 function days(a,b){return Math.round((Date.UTC(+b.slice(0,4),+b.slice(5,7)-1,+b.slice(8,10))-Date.UTC(+a.slice(0,4),+a.slice(5,7)-1,+a.slice(8,10)))/864e5);}
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>t.style.display='none',2600);}
 
-async function getAll(path){
-  const out=[];let off=0;
-  for(;;){
+async function getAll(path){   // 서버는 한 번에 1,000줄까지 준다 — 첫 쪽이 꽉 차면 나머지는 4쪽씩 함께 받는다
+  const page=async off=>{
     const r=await fetch(SB_URL+'/rest/v1/'+path+'&limit=1000&offset='+off,{headers:H});
     if(!r.ok)throw new Error(path.split('?')[0]+' 조회 실패 HTTP '+r.status);
-    const j=await r.json();out.push(...j);
-    if(j.length<1000)return out;off+=1000;
+    return r.json();
+  };
+  const out=await page(0);let last=out;
+  for(let off=1000;last.length===1000;off+=4000){
+    const P=await Promise.all([0,1,2,3].map(i=>page(off+i*1000)));
+    P.forEach(j=>out.push(...j));last=P[3];
   }
+  return out;
 }
 
 const TYPES=['연마','키카펀치','부품교체','수리','세척','정기보전'], PLAN=80, AVG_DAYS=30, ACT_DAYS=90, HMAX=500;
