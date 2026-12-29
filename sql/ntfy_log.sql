@@ -8,6 +8,7 @@
 --   ④ 예약 프로그램(Edge Function · 깃허브 실행 · cron)이 실패한 것도 함께 본다
 --   ⑤ 끝내 못 간 것은 품질 방에 알리고 「알림 발송 현황」(ntfy_status.html)과 포털에 표시한다
 --  '도착' = ntfy 방에 들어갔다는 뜻. 휴대폰이 실제로 울렸는지는 ntfy 가 알려 주지 않는다
+--  운영 서버 적용 : 2026-12-29 15:09 (아래 <알림방>·<현장방> 은 실제 방 이름으로 바꿔 실행. 여러 번 실행해도 된다)
 --  확인만 할 때 : select public.ntfy_health();
 --  되돌리기     : select cron.unschedule('noti-check');
 --                 drop function public.ntfy_send(jsonb), public.ntfy_state(bigint), public.ntfy_health(), public.ntfy_status(jsonb),
