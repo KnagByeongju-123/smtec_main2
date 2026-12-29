@@ -390,6 +390,7 @@
         detach_user_id: null, detach_user_name: null, detach_user_dept: null
       });
     }
+    return newRow && newRow.id ? inMes(req, newRow.id) : false;
   }
 
   /* 현장 QR 교체의 [기존 코일 불량] → MES 모니터링 [소재불량 등록]과 같은 점검기록(mes_check_log, category 'mat')
@@ -418,6 +419,13 @@
      · '잘못된 장착'으로 탈착  · 또는 장착 후 5분 안에 탈착 (실수 장착 → 다시 장착 등)
      → 아직 처리 안 된(pending/manual) 투입 대기를 'cancelled' 로. 정상 사용 후 탈착·소진은 그대로 둠 */
   const CANCEL_WITHIN_MS = 5 * 60e3;
+  /* 자동 투입으로 이미 MES 에 들어간 장착인지. MES 는 여기서 되돌릴 수 없어 작업자가 바로잡아야 한다 */
+  async function inMes(req, attachId) {
+    try { return ((await req('GET', `mes_material_input?select=id&attachment_id=eq.${attachId}&status=in.(processing,synced)`)) || []).length > 0; }
+    catch (e) { return false; }
+  }
+  const mesUndoText = old => `MES에는 이미 투입되었습니다.\nPIMMES [원소재 투입]에서 ${old ? old + ' 코일을 다시' : '지금 걸린 코일을'} [투입장착] 해 주세요.`;
+  // 반환: 이미 MES 에 들어가 취소하지 못했으면 true
   async function cancelMesInput(req, row, type) {
     if (!row || !row.id) return;
     const t = row.attach_time ? new Date(row.attach_time).getTime() : NaN;
@@ -429,6 +437,7 @@
         error_msg: type === 'wrong_attach' ? '취소: 잘못된 장착으로 탈착' : '취소: 장착 후 5분 안에 탈착 (실수 장착)'
       });
     } catch (e) { console.warn('[투입 대기 취소 실패]', e); }
+    return inMes(req, row.id);
   }
 
   /* ── PIMMES 원소재 투입 대기 ─────────────────────────────
@@ -442,11 +451,18 @@
     if ((mat.coil_count || 1) <= 1) return lots[0] || mat.cert_heat || mat.heat_no || null;
     return null;   // 여러 코일 LOT 인데 코일 순번을 모름 (목록에서 터치 선택 등)
   }
+  /* 자동 투입 설정 (kv_store) : { mode:'on', machines:['007', …] }  machines 를 빼면 모든 설비
+     켜면 동기화 프로그램이 대기 목록을 읽어 PIMMES 에 넣는다. 설정이 없거나 못 읽으면 꺼진 것 → [원소재 투입]을 누르라고 안내 */
+  const LINK_KEY = 'mes_input_link_v1';
+  async function readLink(req) {
+    try { return ((await req('GET', `kv_store?select=value&key=eq.${LINK_KEY}`)) || [])[0].value || {}; } catch (e) { return {}; }
+  }
+  const linkOn = (v, code) => v.mode === 'on' && (!Array.isArray(v.machines) || v.machines.includes(code));
   async function queueMesInput(req, opt) {
     const { mat, machineName, attachRow, user, source } = opt;
     let mes = null, kg = null;   // 방금 읽은 PIMMES 로트 상태 · 이 코일의 입고 중량 (mesNote 가 사용)
     try {
-      const ms = await readMes(req, machineName);
+      const [ms, link] = await Promise.all([readMes(req, machineName), readLink(req)]);
       if (!ms) return { status: 'skip', msg: 'PIMMES 설비를 찾지 못함', mes: { k: 'none' } };
       const lot = coilLotOf(mat);
       let rcp = null;
@@ -465,7 +481,7 @@
         status: reason ? 'manual' : 'pending', error_msg: reason
       };
       const saved = await req('POST', 'mes_material_input', row);
-      return { status: row.status, msg: reason, row: Array.isArray(saved) ? saved[0] : saved, mes, kg };
+      return { status: row.status, msg: reason, row: Array.isArray(saved) ? saved[0] : saved, mes, kg, auto: !reason && linkOn(link, ms.machine_code) };
     } catch (e) {
       console.warn('[PIMMES 투입 대기 저장 실패]', e);
       return { status: 'fail', msg: e.message, mes, kg };
@@ -485,9 +501,11 @@
                · 잔량이 절반 미만: 송원테크는 한 입고의 코일 번호와 중량이 모두 같다 (CPJD455A 470kg)
                · 코일 순번을 모름: 라벨 QR 이 아니라 목록에서 고른 경우
        unknown 설비 데이터가 10분 넘게 안 들어옴(점심·야간) 또는 조회 실패
-       none    PIMMES 에 없는 설비 → 안내 없음 */
+       none    PIMMES 에 없는 설비 → 안내 없음
+     자동 투입을 켠 설비에서는 대기 목록의 처리 상태를 보고 '투입하는 중 → 투입 완료'로 보여 준다. 자동으로 안 되면 위 안내로 돌아간다 */
   const MES_STALE_MS = 10 * 60e3;                  // machine_status 는 약 3분마다 들어온다
   const MES_POLL_MS = 20e3, MES_POLL_MAX = 90;     // 완료 화면을 열어 둔 동안 20초마다, 최대 30분
+  const AUTO_POLL_MS = 3e3, AUTO_LATE_MS = 60e3;   // 자동 투입은 보통 몇 초 안에 끝난다 → 1분 동안은 3초마다, 그 뒤에는 늦어진다고 알린다
   let mesSeq = 0;
 
   async function readMes(req, machineName, code) {
@@ -539,9 +557,18 @@
   /* queued : queueMesInput 결과 · cls : 안내 상자 CSS 클래스
      → { need(): 안내가 필요한지, html(): 완료 화면에 넣을 HTML, start(isOpen): 화면이 열려 있는 동안 다시 확인 } */
   async function mesNote(req, mat, machineName, queued, cls) {
-    const q = queued || {}, id = 'mesNote' + (++mesSeq);
+    const q = queued || {}, id = 'mesNote' + (++mesSeq), t0 = Date.now(), late = () => Date.now() - t0 > AUTO_LATE_MS;
     let s = q.mes || null, shown = false, left = MES_POLL_MAX, run = 0;
+    let auto = q.auto && q.row && q.row.id && s.k !== 'same' ? 'wait' : '', why = '';   // 자동 투입: wait → done, 안 되면 ''
     const load = async () => {
+      if (auto) {
+        try {
+          const r = ((await req('GET', `mes_material_input?select=status,error_msg&id=eq.${q.row.id}`)) || [])[0] || {};
+          if (r.status === 'synced') auto = 'done';
+          if (r.status !== 'manual' && r.status !== 'error') return;
+          auto = ''; why = r.error_msg || '사유 없음';
+        } catch (e) { return; }
+      }
       try { s = mesLotState(await readMes(req, machineName, s && s.code), mat, q.kg); }
       catch (e) { if (!s) s = { k: 'unknown' }; }   // 한 번 조회에 실패했다고 앞서 확인한 내용을 지우지 않는다
     };
@@ -549,9 +576,15 @@
       await Promise.race([load(), new Promise(r => setTimeout(r, 3000))]);
       if (!s) s = { k: 'unknown' };
     }
-    const need = () => s.k !== 'same' && s.k !== 'none';
+    const need = () => auto ? auto === 'wait' : s.k !== 'same' && s.k !== 'none';
     const inner = () => {
-      if (need()) { shown = true; return `<div class="${cls}">${mesNoteText(s)}</div>`; }
+      if (auto === 'done') return `<div class="${cls} ok">✅ MES 투입 완료</div>`;
+      if (auto) {
+        shown = true;
+        return `<div class="${cls} wait">⏳ ${late() ? 'MES 응답을 기다리는 중입니다<small>창을 닫아도 됩니다. MES가 살아나면 자동으로 들어갑니다</small>'
+          : 'MES에 자동으로 투입하는 중입니다<small>[원소재 투입]을 누르지 않아도 됩니다</small>'}</div>`;
+      }
+      if (need()) { shown = true; return `<div class="${cls}">${mesNoteText(s)}${why ? `<small>자동 투입 안 됨: ${esc(why)}</small>` : ''}</div>`; }
       return shown && s.k === 'same' ? `<div class="${cls} ok">✅ MES 로트도 ${esc(s.lot)}입니다</div>` : '';
     };
     const start = isOpen => {
@@ -564,9 +597,10 @@
         const el = my === run && document.getElementById(id);
         if (!el) return;
         el.innerHTML = inner();
-        if (need()) setTimeout(tick, MES_POLL_MS);
+        if (need()) setTimeout(tick, gap());
       };
-      if (need()) setTimeout(tick, MES_POLL_MS);
+      const gap = () => auto && !late() ? AUTO_POLL_MS : MES_POLL_MS;
+      if (need()) setTimeout(tick, gap());
     };
     return { need, html: () => `<div id="${id}">${inner()}</div>`, start };
   }
@@ -606,5 +640,5 @@
 
   g.MatQR = { esc, nowKST, parseCoilQr, codeToChar, listenScanner, openCamera, closeCamera,
     composeMachineName, machineNameOf, loadJob, inspect, attach, detach, jobHtml, specChecked, specRecHtml, feedback,
-    coilLotOf, queueMesInput, cancelMesInput, changeDetach, undoQuickAttach, mesText, MES_LABEL, suggestMachines, findReceipt, mesNote, mesLotState };
+    coilLotOf, queueMesInput, cancelMesInput, changeDetach, undoQuickAttach, mesText, MES_LABEL, suggestMachines, findReceipt, mesNote, mesLotState, mesUndoText };
 })(window);
