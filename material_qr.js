@@ -581,6 +581,14 @@
     return `<div class="mq-warn">작업 규격을 확인할 수 없습니다${job ? ` (품번 ${esc(job.item || '-')} · 금형 ${esc(job.mold || '-')} — 소재마스터 미등록)` : ''}.<br>작업지시서의 소재 규격을 직접 확인하세요.</div>`;
   }
 
+  /* 서버가 장착을 저장할 때 작업 규격과 한 번 더 대조한 결과(material_attachment.spec_check, sql/material_spec_fp.sql)
+     sc 가 없으면(서버 기능이 없던 때의 기록) 화면에서 대조한 결과(chk)로 본다 */
+  const specChecked = (sc, chk) => { const v = sc && sc.v ? sc.v : chk && chk.status; return v === 'ok' || v === 'mismatch'; };
+  function specRecHtml(sc, cls, tail) {
+    if (!sc || sc.v !== 'mismatch') return '';
+    return `<div class="${cls}">🚫 규격이 다른 코일로 기록했습니다<br>${(sc.diffs || []).map(esc).join('<br>')}<br>필요 규격 ${esc(sc.need || '-')}${sc.noti ? '<br>품질팀에 알림을 보냈습니다.' : ''}${tail ? '<br>' + esc(tail) : ''}</div>`;
+  }
+
   function feedback(ok) {
     try { if (navigator.vibrate) navigator.vibrate(ok ? 60 : [120, 60, 120]); } catch (e) {}
     try {
@@ -593,6 +601,6 @@
   }
 
   g.MatQR = { esc, nowKST, parseCoilQr, codeToChar, listenScanner, openCamera, closeCamera,
-    composeMachineName, machineNameOf, loadJob, inspect, attach, detach, jobHtml, feedback,
+    composeMachineName, machineNameOf, loadJob, inspect, attach, detach, jobHtml, specChecked, specRecHtml, feedback,
     coilLotOf, queueMesInput, cancelMesInput, changeDetach, undoQuickAttach, mesText, MES_LABEL, suggestMachines, findReceipt, mesNote, mesLotState };
 })(window);
