@@ -282,18 +282,24 @@
     if (!isFull(first)) return first;
     const row = (await first.clone().json())[0], keys = 'id' in row ? ['id'] : Object.keys(row);
     if (keys.some((k) => row[k] && typeof row[k] === 'object')) return first;
-    const U = new URL(url, location.href), q = U.searchParams, want = +q.get('limit'), from = +q.get('offset') || 0, out = [];
+    const U = new URL(url, location.href), q = U.searchParams, limit = +q.get('limit'), from = +q.get('offset') || 0, h = new Headers(init && init.headers);
     q.set('order', [q.get('order')].concat(keys).filter(Boolean).join(','));
-    for (let n = 0, more = true; more && n < want;) {
-      const ask = [];
-      for (; ask.length < 4 && n < want; n += FULL) { q.set('offset', from + n); q.set('limit', Math.min(FULL, want - n)); ask.push(origFetch(U.href, init)); }
-      const got = await Promise.all(ask), bad = got.find((r) => !r.ok);
+    h.set('prefer', [h.get('prefer'), 'count=exact'].filter(Boolean).join(','));
+    const total = (r) => +(r.headers.get('content-range') || '').split('/')[1];
+    const page = (n) => { q.set('offset', from + n); q.set('limit', Math.min(FULL, limit - n)); return origFetch(U.href, Object.assign({}, init, { headers: h })); };
+    for (let t = 0; ; t++) {
+      const got = [await page(0)], all = total(got[0]), end = Math.min(limit, all - from);
+      for (let n = FULL; n < end; n += 4 * FULL) got.push(...await Promise.all([0, 1, 2, 3].map((i) => n + i * FULL).filter((m) => m < end).map(page)));
+      const bad = got.find((r) => !r.ok && r.status !== 416);
       if (bad) return bad.status === 400 ? first : bad;
-      for (const r of got) { const t = (await r.text()).trim().slice(1, -1).trim(); if (t) out.push(t); }
-      more = isFull(got[got.length - 1]);
+      // 받는 사이 다른 곳에서 줄을 넣거나 지우면 쪽이 밀려 겹치거나 빠진다 — 쪽마다 받은 총 건수가 모두 같을 때만 쓰고, 다르면 두 번까지 다시 받는다
+      if (t < 2 && got.some((r) => total(r) !== all)) continue;
+      const out = [];
+      for (const r of got) { const x = r.ok ? (await r.text()).trim().slice(1, -1).trim() : ''; if (x) out.push(x); }
+      return new Response('[' + out.join(',') + ']', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
     }
-    return new Response('[' + out.join(',') + ']', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
+
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
