@@ -60,7 +60,8 @@ begin
   v_title := '[보고서결재] 월말 점검표 결재 대기 ' || v_wait || '건';
   if cardinality(v_lines) > 0 and not p_dry and v_enabled then
     perform net.http_post(url := 'https://ntfy.sh', headers := '{"Content-Type":"application/json"}'::jsonb, timeout_milliseconds := 10000,
-      body := jsonb_build_object('topic', v_topic, 'title', v_title, 'message', array_to_string(v_lines, E'\n') || E'\n※ 보고서결재 탭 결재함에서 확인하세요', 'tags', jsonb_build_array('memo'), 'priority', 3));
+      body := jsonb_build_object('topic', v_topic, 'title', v_title, 'message', array_to_string(v_lines, E'\n') || E'\n※ 일상점검 월말결재 화면의 결재함에서 사인하세요. 설비 정기점검은 설비정기점검 화면의 보고서결재 탭입니다.', 'tags', jsonb_build_array('memo'), 'priority', 3,
+        'click', 'https://knagbyeongju-123.github.io/smtec_main2/approval_report.html'));
   end if;
   return jsonb_build_object('ok', cardinality(v_fail) = 0, 'dry', p_dry, 'sent', cardinality(v_lines) > 0 and not p_dry and v_enabled, 'topic', v_topic, 'prev_month', format('%s-%s', v_y, v_m),
     'created', to_jsonb(v_new), 'no_record', to_jsonb(v_none), 'failed', to_jsonb(v_fail), 'title', v_title, 'lines', to_jsonb(v_lines));

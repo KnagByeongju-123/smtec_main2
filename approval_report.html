@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>📋 보고서 결재 v3.16</title>
+<title>📋 보고서 결재 v3.17</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap">
 <style>
   :root {
@@ -188,7 +188,7 @@
 <body>
 
 <div class="hdr">
-  <h1>📋 보고서 결재 v3.16</h1>
+  <h1>📋 보고서 결재 v3.17</h1>
   <p>점검표 통합 월별 결재 시스템 · 4단계 (작성·검토·확인·승인)</p>
   <div class="v">v3.13 · 페이지 로드 시 점검표·결재선 자동 로드</div>
   <div id="hdrUserBadge" class="user-badge" style="display:none">👤 -</div>
@@ -1119,6 +1119,7 @@ function swTab(i){
 let currentReport = null;
 let currentChecks = [];
 let currentRunMiss = null;   // [v3.15] 생산(MES 500타↑)했는데 일상점검 없는 설비·일 (생산설비 점검표만)
+let currentStats = null;            // [v3.17] 서명 전 보고서에서 점검 원본으로 다시 센 통계
 let currentAuto = null;             // [v3.16] 자동화장치 점검표의 일·주·월 실시 현황
 let currentTemplate = null;     // 현재 보고서의 점검표 정보
 let currentStepForSign = 0;
@@ -1709,6 +1710,8 @@ async function openReport(id){
 
     // 점검 원본 데이터 로딩 - 1차: RPC, 2차: 폴백 직접 SELECT
     currentChecks = await loadCheckData(currentReport, currentTemplate);
+    currentStats = liveStats(currentReport, currentChecks);
+    if(currentStats) Object.assign(currentReport, currentStats);
     currentRunMiss = await loadRunMiss(currentReport, currentTemplate);
     currentAuto = isAutoTpl() ? await loadAutoStatus(currentReport) : null;
     console.log(`[openReport] 점검데이터 ${currentChecks.length}건 로드`, currentChecks.slice(0,3));
@@ -1727,6 +1730,21 @@ async function loadRunMiss(report, tpl){
   const d2 = `${y}-${String(m).padStart(2,'0')}-${String(new Date(y, m, 0).getDate()).padStart(2,'0')}`;
   try{ const r = await sbRpc('p_check_run_miss', {p_from: d1, p_to: d2}); return Array.isArray(r) ? r : null; }
   catch(e){ console.warn('[loadRunMiss] 실패:', e.message); return null; }
+}
+
+// [v3.17] 서명 전 보고서의 통계는 열 때마다 점검 원본으로 다시 센다.
+//  - 보고서를 만든 날의 값이 그대로 남거나, 출하·로드모니터처럼 항목 이름이 달라 0으로 나오던 문제
+//  - '비가동' 기록은 점검 건수에서 뺀다 (양호율이 절반으로 내려가 보이던 문제)
+//  작성자가 사인할 때 이 값이 보고서에 저장되고, 그 뒤에는 바뀌지 않는다
+function liveStats(r, checks){
+  if(!(r.status==='DRAFT' || r.status==='REJECTED') || !checks.length || checks.length>=1000) return null;   // 1000건부터는 조회가 잘릴 수 있어 서버 집계를 그대로 쓴다
+  const did = checks.filter(c=>c.result!=='비가동'), n = did.length, ng = did.filter(c=>c.result==='NG').length;
+  return {
+    total_machines:  new Set(checks.map(c=>c.machine).filter(m=>m && m!=='-')).size,
+    total_workdays:  new Set(did.map(c=>String(c.check_date||'').slice(0,10))).size,
+    total_performed: n, ok_count: did.filter(c=>c.result==='OK').length, ng_count: ng,
+    ng_rate: n ? Math.round(ng*10000/n)/100 : 0
+  };
 }
 
 // 점검 원본 데이터 로딩 (RPC 우선, 실패 시 직접 테이블 조회)
@@ -1841,7 +1859,7 @@ function renderPaperReport(){
     const d = parseInt((dStr||'').substring(8,10));
     if(!c.machine || !d) return;
     if(!map[c.machine]) map[c.machine]={};
-    if(c.result==='NG' || !map[c.machine][d]) map[c.machine][d] = c.result;
+    if(c.result==='NG' || !map[c.machine][d] || map[c.machine][d]==='비가동') map[c.machine][d] = c.result;
   });
 
   let mtxHead = '<tr><th>호기/설비</th>';
@@ -1868,7 +1886,7 @@ function renderPaperReport(){
         const v = (map[m]||{})[d];
         if(v==='OK'){ row+='<td class="ok">●</td>'; ok++; }
         else if(v==='NG'){ row+='<td class="ng">✕</td>'; ng++; }
-        else row+='<td class="na">-</td>';
+        else row+=`<td class="na">${v==='비가동'?'휴':'-'}</td>`;
       }
       row += `<td class="sum">${ok}</td><td class="sum" style="color:#b91c1c">${ng}</td></tr>`;
       mtxBody += row;
@@ -1948,6 +1966,7 @@ function renderPaperReport(){
     <div class="paper-wrap" id="paperContent">
       <div class="paper-title">${ico} ${r.template_name || r.template_code} 월간 결과 보고서${sourceBtn}</div>
       <div class="paper-sub">${r.target_year}년 ${r.target_month}월</div>
+      ${r.template_code==='PM' ? `<div class="no-print" style="margin:10px 0;padding:12px;background:#dbeafe;border:2px solid #1e40af;border-radius:4px;color:#1e3a8a;line-height:1.7">설비 정기점검 내용(보전계획·보전이력·체크시트)은 이 화면에 나오지 않습니다.<br><b>설비정기점검 화면의 「보고서결재」 탭</b>에서 내용을 보고 사인하세요.${sourceUrl?` <a href="${sourceUrl}" target="_blank" rel="noopener" style="color:#1e40af;font-weight:700">설비정기점검 열기</a>`:''}</div>` : ''}
       ${rejectedHtml}
 
       <div class="paper-info">
@@ -1979,7 +1998,7 @@ function renderPaperReport(){
       <div style="font-size:10px;color:#475569;margin-bottom:4px">
         <span style="background:#dcfce7;color:#15803d;padding:1px 5px;border-radius:2px">${isAutoTpl()?'○':'●'}</span> 정상
         &nbsp;&nbsp;${isAutoTpl()?'<span style="background:#fef3c7;color:#b45309;padding:1px 5px;border-radius:2px">△</span> 점검요 &nbsp;&nbsp;':''}<span style="background:#fee2e2;color:#b91c1c;padding:1px 5px;border-radius:2px">✕</span> ${isAutoTpl()?'고장':'NG'}
-        &nbsp;&nbsp;<span style="color:#94a3b8">-</span> 미점검
+        &nbsp;&nbsp;<span style="color:#94a3b8">-</span> 미점검${currentChecks.some(c=>c.result==='비가동')?' &nbsp;&nbsp;<span style="color:#94a3b8">휴</span> 비가동':''}
       </div>
       <div class="mtx-wrap">
         <table class="mtx">
@@ -2247,7 +2266,7 @@ async function confirmSign(){
     }
     try{
       await sbUpdate('p_monthly_report', `id=eq.${currentReport.id}`,{
-        summary_comment: sum, improvement_action: imp
+        summary_comment: sum, improvement_action: imp, ...(currentStats||{})
       });
     }catch(e){ alert('본문 저장 실패: '+e.message); return; }
   }
