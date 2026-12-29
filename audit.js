@@ -5,6 +5,7 @@
 //   ③ 인쇄   : 인쇄 창을 열 때 기록 + 인쇄물 모든 페이지 하단에 출력자 표시
 //              (종이·PDF 구분은 브라우저가 알려주지 않음 → 출력물 하단 표시로 추적)
 //              새 창(window.open)으로 만드는 인쇄 화면에도 같은 표시를 넣는다
+//   ④ 알림   : 화면이 ntfy.sh 로 보내는 알림을 서버로 넘겨 보내고, 못 가면 화면에 알린다 (기록: ntfy_status.html)
 //  사용자 : 포털(index.html) 로그인(localStorage 'esg_pin_auth') 을 그대로 쓰고,
 //           없으면 PIN 입력 (user_pin.pin_hash 대조). 로그인 없이는 인쇄 내용이 가려진다
 //  IP    : 기록 서버(Edge Function audit-log)가 요청 헤더에서 확인한다
@@ -113,24 +114,102 @@
       return Object.assign({}, init, { headers: h });
     } catch (_) { return init; }
   }
+  // 화면 위쪽에 잠깐 띄우는 안내 (누르면 닫힘)
+  function note(msg, good) {
+    if (!document.body) return;
+    let d = document.getElementById('tj-refused');
+    if (!d) {
+      d = document.createElement('div'); d.id = 'tj-refused'; d.setAttribute('role', 'status'); d.onclick = () => d.remove();
+      d.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;z-index:2147483645;color:#fff;font:700 14px/1.5 'Malgun Gothic',sans-serif;padding:10px 18px;border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.4);cursor:pointer";
+      document.body.appendChild(d);
+    }
+    d.style.background = good ? '#047857' : '#b3261e';
+    d.textContent = msg;
+    clearTimeout(d.__t); d.__t = setTimeout(() => d.remove(), 12000);
+  }
   // 서버가 지우기를 거절했는데 알려주지 않는 화면이 있어 여기서도 알린다 (막아 둔 표 42501 · 한 번에 500건 초과 P0001)
   function tellRefused(res) {
     res.clone().json().then((j) => {
       const msg = j.code === '42501' ? '이 기록은 지울 수 없게 막아 두었습니다. 지워야 하면 관리자에게 요청해 주세요.' : j.code === 'P0001' ? j.message : '';
-      if (!msg || !document.body) return;
-      let d = document.getElementById('tj-refused');
-      if (!d) {
-        d = document.createElement('div'); d.id = 'tj-refused'; d.onclick = () => d.remove();
-        d.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;z-index:2147483645;background:#b3261e;color:#fff;font:700 14px/1.5 'Malgun Gothic',sans-serif;padding:10px 16px;border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.35);cursor:pointer";
-        document.body.appendChild(d);
-      }
-      d.textContent = '❌ ' + msg;
-      clearTimeout(d.__t); d.__t = setTimeout(() => d.remove(), 12000);
+      if (msg) note('❌ ' + msg);
     }).catch(() => {});
+  }
+
+  // ---------- ④ 알림(ntfy) ----------
+  //  회사 PC 에서 ntfy.sh 로 바로 보낸 알림은 방에 도착하지 않았고, 한글 제목은 브라우저가 아예 막았는데 화면은 알려 주지 않았다
+  //  → 서버(ntfy_send)가 보내고 도착 여부를 남긴다. 서버가 받지 못할 때만 예전처럼 직접 보낸다
+  const NTFY = /^https:\/\/ntfy\.sh(\/|$)/;
+  function rpc(fn, body) {
+    const o = { method: 'POST', headers: { apikey: MAIN_KEY, Authorization: `Bearer ${MAIN_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    if (window.AbortSignal && AbortSignal.timeout) o.signal = AbortSignal.timeout(8000);
+    return origFetch(`${MAIN_URL}/rest/v1/rpc/${fn}`, o).then((r) => (r.ok ? r.json() : Promise.reject(new Error('서버 ' + r.status))));
+  }
+  // 화면마다 다른 세 가지 모양(머리글+본문 · JSON · 사진 PUT)을 하나로 읽는다
+  function readNtfy(url, init) {
+    const U = new URL(url), topic = decodeURIComponent(U.pathname.replace(/^\/|\/$/g, '')), body = init.body;
+    const num = (v) => { const n = { min: 1, low: 2, default: 3, high: 4, max: 5, urgent: 5 }[String(v || '').toLowerCase()] || +v; return n >= 1 && n <= 5 ? String(Math.round(n)) : ''; };
+    const list = (v) => (Array.isArray(v) ? v : String(v || '').split(',')).map((x) => String(x).trim()).filter(Boolean);
+    if (!topic) { const j = JSON.parse(body); return Object.assign({}, j, { message: String(j.message || ''), title: String(j.title || ''), priority: num(j.priority), tags: list(j.tags) }); }
+    const h = {}, src = init.headers || {};
+    (typeof src.forEach === 'function' && !Array.isArray(src) ? [...src] : Array.isArray(src) ? src : Object.entries(src)).forEach(([k, v]) => { h[String(k).toLowerCase().replace(/^x-/, '')] = String(v); });
+    const g = (k) => h[k] || U.searchParams.get(k) || '';
+    const title = g('title').replace(/^=\?UTF-8\?B\?([^?]*)\?=$/i, (m, b) => new TextDecoder().decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0))));
+    const p = { topic, title, priority: num(g('priority')), tags: list(g('tags')), click: g('click') };
+    if (body && typeof body === 'object' && typeof body.arrayBuffer === 'function') { p.photo = body; p.filename = g('filename') || 'photo.jpg'; p.message = g('message'); }
+    else p.message = body == null ? g('message') : String(body);
+    return p;
+  }
+  async function putPhoto(blob) {
+    const path = new Date().toISOString().slice(0, 7) + '/' + crypto.randomUUID() + '.jpg';
+    const r = await origFetch(`${MAIN_URL}/storage/v1/object/ntfy-photo/${path}`, { method: 'POST', headers: { apikey: MAIN_KEY, Authorization: `Bearer ${MAIN_KEY}`, 'Content-Type': blob.type || 'image/jpeg' }, body: blob });
+    if (!r.ok) throw new Error('사진 ' + r.status);
+    return `${MAIN_URL}/storage/v1/object/public/ntfy-photo/${path}`;
+  }
+  // 몇 초 뒤 서버에 도착했는지 물어 본다 : 못 갔으면 알리고, [테스트]는 도착한 것도 알린다
+  function follow(id, topic, test) {
+    let n = 0;
+    const ask = () => rpc('ntfy_state', { p_id: id }).then((s) => {
+      if (!s) return;
+      if (s.state === 'ok') { if (test) note(`✅ 「${topic}」 방에 도착했습니다`, true); return; }
+      if (s.state === 'wait' && ++n < 6) { setTimeout(ask, 2500); return; }
+      note('❌ 알림이 아직 방에 도착하지 않았습니다' + (s.why ? ' — ' + s.why : '') + (s.state === 'fail' ? '' : '. 서버가 자동으로 다시 보냅니다.'));
+    }).catch(() => {});
+    setTimeout(ask, 2500);
+  }
+  // 서버를 거치지 못할 때 : 예전처럼 브라우저가 직접 (제목은 머리글에 넣으면 한글이 막히므로 본문·주소에 싣는다)
+  function direct(p, photo) {
+    const o = { topic: p.topic, title: p.title || undefined, message: p.message || undefined, priority: +p.priority || undefined, tags: p.tags, click: p.click || undefined, actions: p.actions };
+    if (!photo) return origFetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify(o) });
+    const q = new URLSearchParams({ filename: p.filename });
+    ['title', 'message', 'priority'].forEach((k) => { if (o[k]) q.set(k, o[k]); });
+    return origFetch(`https://ntfy.sh/${encodeURIComponent(p.topic)}?${q}`, { method: 'PUT', body: photo });
+  }
+  async function viaServer(url, init) {
+    let p, r;
+    try { p = readNtfy(url, init); } catch (_) { return origFetch(url, init); }
+    const test = /test|테스트/i.test([p.title, p.tags, p.message.slice(0, 40)].join(' ')), photo = p.photo, u = user();
+    delete p.photo;
+    try {
+      const s = Object.assign({}, p, { page: decodeURIComponent(PAGE), who: u ? u.name : '' });
+      if (photo) { try { s.attach = await putPhoto(photo); } catch (_) { s.message += (s.message ? '\n' : '') + '(사진을 올리지 못했습니다)'; } }
+      if (/^mes_(work|settings|history)\.html$/.test(PAGE)) s.page = 'mes_work.html';   // 알림 규칙을 함께 쓰는 세 화면
+      // 화면이 열린 PC 마다 저절로 보내는 알림은 대상마다 한 통만 : 교환 임박(MES) 한 시간 · 온습도 이상 25분
+      if (s.page === 'mes_work.html' && p.title === 'MES') Object.assign(s, { dedup: 'MES|' + p.message.split('→')[0], dedup_min: '60' });
+      else if (p.title === 'ENV ALERT' && !test) Object.assign(s, { dedup: 'ENV|' + p.message.replace(/-?\d+(\.\d+)?\s*(℃|°?C|%)/g, ''), dedup_min: '25' });
+      r = await rpc('ntfy_send', { p: s });
+    } catch (_) {
+      const fail = '❌ 알림을 보내지 못했습니다. 급한 내용이면 담당자에게 직접 알려 주세요.';
+      try { const d = await direct(p, photo); if (!d.ok) note(fail); return d; } catch (e) { note(fail); throw e; }
+    }
+    const J = (o, status) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
+    if (!r.ok) { note('❌ 알림을 보내지 않았습니다 — ' + r.why); return J({ error: r.why }, 429); }
+    if (r.held) { if (test) note(`⏸ 「${p.topic}」 방은 알림 발송 현황에서 꺼 두었습니다`); } else follow(r.id, p.topic, test);
+    return J({ id: String(r.id), event: 'message', topic: p.topic }, 200);
   }
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (NTFY.test(url) && init && (method === 'POST' || method === 'PUT')) return viaServer(url, init);
     if (typeof input === 'string' && init) init = withWho(url, init, method);
     const p = origFetch(input, init);
     if (method === 'DELETE' && url.indexOf('/rest/v1/') >= 0) p.then((res) => { if (!res.ok) tellRefused(res); }).catch(() => {});

@@ -4,7 +4,7 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>ESG Smart Factory v6.6</title>
+<title>ESG Smart Factory v6.7</title>
 <meta name="theme-color" content="#0f172a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -381,6 +381,7 @@ body.locked{overflow:hidden}
       <button class="pc-icon-btn" onclick="window.open('https://kimsanggi85-del.github.io/Daily-Production-Report/','_blank','noopener,noreferrer')" title="일일 생산일보 (새 창)">📋 일보</button>
       <button class="pc-icon-btn" onclick="window.open('https://kimsanggi85-del.github.io/stock_ledger/','_blank','noopener,noreferrer')" title="재고현황(씰/일진) (새 창)">📊 재고</button>
       <span class="pc-badge doc" id="pcDocBadge" onclick="goDocReview()" title="미열람 문서">📋 <span id="pcDocCount">0</span></span>
+      <span class="pc-badge chk" id="pcNtfyBadge" onclick="goNtfyStatus()" title="전달되지 않은 알림 · 멈춘 예약 작업">📣 <span id="pcNtfyCount">0</span></span>
       <span class="pc-badge chk" id="pcCheckBadge" onclick="goCheckPage()" title="일상점검 미실시">🔧 <span id="pcCheckCount">0</span></span>
       <div class="pc-user"><span class="avatar" id="pcAv">?</span><span class="txt"><b id="pcUName">-</b><span id="pcURole">태진다이텍</span></span></div>
       <button class="pc-lock" id="pcLockBtn" onclick="logout()">잠금</button>
@@ -426,6 +427,7 @@ body.locked{overflow:hidden}
     <div class="hdr-bar-right">
       <span class="user-info">👤 <span class="uid" id="uidDisplay"></span></span>
       <span id="docUnreadBadge" onclick="goDocReview()" style="display:none;background:rgba(245,158,11,.18);color:#fbbf24;padding:5px 10px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid rgba(245,158,11,.4)" title="미열람 문서">📋 <span id="docUnreadCount">0</span></span>
+      <span id="ntfyBadge" onclick="goNtfyStatus()" style="display:none;background:rgba(239,68,68,.2);color:#fca5a5;padding:5px 10px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid rgba(239,68,68,.5)" title="전달되지 않은 알림 · 멈춘 예약 작업">📣 <span id="ntfyCount">0</span></span>
       <span id="checkAlertBadge" onclick="goCheckPage()" style="display:none;background:rgba(239,68,68,.2);color:#fca5a5;padding:5px 10px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid rgba(239,68,68,.5)" title="내 담당 호기 중 일상점검 미실시">🔧 <span id="checkAlertCount">0</span></span>
       <button class="logout-btn" id="logoutBtn">잠금</button>
     </div>
@@ -461,7 +463,7 @@ body.locked{overflow:hidden}
 </div>
 
 <div class="cat-list" id="catList"></div>
-<div class="footer">ESG Smart Factory v6.6</div>
+<div class="footer">ESG Smart Factory v6.7</div>
 
 <canvas id="analysisCv" style="display:none"></canvas>
 <div class="toast" id="toast"></div>
@@ -619,8 +621,9 @@ const CATS=[
     {icon:'🔧',name:'수정요청 게시판',desc:'시스템 개선요청 · 버그신고 · 공지사항',href:B+'board.html'},
     {icon:'📄',name:'전자열람확인',desc:'도면·공문·공지사항 부서별 회람·확인',href:B+'doc_review.html'}
   ]},
-  {id:'master',icon:'📋',name:'마스터관리',desc:'금형/기종/고객사 · 접속핀 통합관리',subs:[
+  {id:'master',icon:'📋',name:'마스터관리',desc:'금형/기종/고객사 · 알림 발송 현황 · 접속핀 통합관리',subs:[
     {icon:'🏭',name:'금형/기종/고객사',desc:'설비·품번·작업자·고객사 마스터 통합관리',href:B+'master_manage.html'},
+    {icon:'📣',name:'알림 발송 현황',desc:'알림이 방에 도착했는지 확인 · 못 간 알림 다시 보내기 · 화면 알림 켜기·끄기',href:B+'ntfy_status.html'},
     {icon:'🔑',name:'접속핀관리',desc:'직원 PIN 등록·수정·삭제 (관리자 전용)',href:'https://knagbyeongju-123.github.io/smtec_main2/admin_pin.html'}
   ]}
 ];
@@ -1316,6 +1319,7 @@ function unlock(name){
   setTimeout(checkUnreadDocs, 1000);
   // 잠금해제 후 일상점검 미실시 설비 체크 (1.5초 지연)
   setTimeout(checkPendingMachineChecks, 1500);
+  setTimeout(checkNtfyHealth, 2500);   // 전달되지 않은 알림 (품질관리팀)
   // 페이지 복귀/포커스 시 자동 재체크 (배지 즉시 갱신)
   if(!window._docCheckListenerAdded){
     window._docCheckListenerAdded = true;
@@ -1325,18 +1329,21 @@ function unlock(name){
         // 팝업은 띄우지 말고 배지만 갱신 (silent 모드)
         checkUnreadDocs(true);
         checkPendingMachineChecks(true);
+        checkNtfyHealth();
       }
     });
     // 페이지 포커스 시 (모바일에서 앱 전환 등)
     window.addEventListener('focus', () => {
       checkUnreadDocs(true);
       checkPendingMachineChecks(true);
+      checkNtfyHealth();
     });
     // 5분마다 자동 갱신
     setInterval(() => {
       if(!document.hidden) {
         checkUnreadDocs(true);
         checkPendingMachineChecks(true);
+        checkNtfyHealth();
       }
     }, 5*60*1000);
   }
@@ -1773,6 +1780,23 @@ function snoozeCheckAlert(minutes){
     localStorage.setItem('esg_check_alert_snooze', String(until));
   }catch(e){}
   closeCheckAlert();
+}
+
+/* 전달되지 않은 알림·멈춘 예약 작업 (품질관리팀에만 표시) */
+async function checkNtfyHealth(){
+  const u=window.tjAudit&&window.tjAudit.user();let n=0;
+  if(u&&u.dept==='품질관리팀'){
+    try{
+      const r=await fetch(CHECK_SB_URL+'/rest/v1/rpc/ntfy_health',{method:'POST',headers:{apikey:CHECK_SB_KEY,Authorization:'Bearer '+CHECK_SB_KEY,'Content-Type':'application/json'},body:'{}'});
+      const h=r.ok?await r.json():null;
+      if(h)n=h.fail+h.jobs.length+(h.stuck>0?1:0);
+    }catch(e){return}
+  }
+  [['pcNtfyBadge','pcNtfyCount'],['ntfyBadge','ntfyCount']].forEach(([b,c])=>{document.getElementById(c).textContent=n;document.getElementById(b).style.display=n>0?'inline-flex':'none'});
+}
+function goNtfyStatus(){
+  if(isPC()&&typeof pcOpenExt==='function'){pcOpenExt('ntfystatus','📣','알림 발송 현황',B+'ntfy_status.html');return}
+  location.href='ntfy_status.html';
 }
 
 function goCheckPage(){
