@@ -7,6 +7,7 @@
 //              새 창(window.open)으로 만드는 인쇄 화면에도 같은 표시를 넣는다
 //   ④ 알림   : 화면이 ntfy.sh 로 보내는 알림을 서버로 넘겨 보내고, 못 가면 화면에 알린다 (기록: ntfy_status.html)
 //   ⑤ 이름   : 다른 주소의 앱(생산일보·재고현황 등)을 열 때 로그인한 이름을 넘겨 앱 변경이력에 남게 한다 (조회: app_change_view.html)
+//   ⑥ 문서   : kv_store 의 큰 문서는 서버에서 바뀌었을 때만 받고, 그대로면 이 기기에 보관한 것을 쓴다
 //  사용자 : 포털(index.html) 로그인(localStorage 'esg_pin_auth') 을 그대로 쓰고,
 //           없으면 PIN 입력 (user_pin.pin_hash 대조). 로그인 없이는 인쇄 내용이 가려진다
 //  IP    : 기록 서버(Edge Function audit-log)가 요청 헤더에서 확인한다
@@ -221,9 +222,53 @@
     if (r.held) { if (test) note(`⏸ 「${p.topic}」 방은 알림 발송 현황에서 꺼 두었습니다`); } else follow(r.id, p.topic, test);
     return J({ id: String(r.id), event: 'message', topic: p.topic }, 200);
   }
+  // ---------- ⑥ 문서는 바뀌었을 때만 받는다 ---------- (다른 주소의 앱은 app_who.js 에 같은 것이 있다)
+  //   앱들은 문서(kv_store)를 열 때마다·1~5분마다 통째로 다시 받는다. 서버의 행 번호(xmin)는 저장할 때마다 바뀌므로 그것만 먼저 물어보고,
+  //   지난번과 같으면 이 기기에 보관해 둔 것을 그대로 돌려준다. 앱이 보기에는 서버에서 받은 것과 같다. 보관을 못 하거나 확인이 안 되면 예전처럼 받는다.
+  const DOC = MAIN_URL + '/rest/v1/kv_store?', BIG = 8000, kept = new Map();
+  const ROW = /,"_x":"(\d+)"\}(?=, \n \{|\]$)/g;                       // 행 끝에 붙여 받은 행 번호 (문서 안의 글자에는 진짜 줄바꿈이 없어 겹치지 않는다)
+  const shelf = (mode, fn) => new Promise((ok) => {                    // 기기 보관함 (IndexedDB) — 막혀 있거나 답이 없으면 undefined
+    setTimeout(ok, 1500);
+    try {
+      const o = indexedDB.open('tj_doc', 1);
+      o.onupgradeneeded = () => o.result.createObjectStore('d');
+      o.onerror = () => ok();
+      o.onsuccess = () => {
+        const db = o.result, end = (v) => { db.close(); ok(v); };
+        try { const t = db.transaction('d', mode), q = fn(t.objectStore('d')); t.oncomplete = () => end(q.result); t.onerror = t.onabort = () => end(); } catch (_) { end(); }
+      };
+    } catch (_) { ok(); }
+  });
+  const store = (v, url) => shelf('readwrite', (s) => {                // 보관은 60개까지 (날짜별 문서가 끝없이 쌓이지 않게, 넘으면 비우고 새로 시작)
+    const c = s.count();
+    c.onsuccess = () => { if (c.result > 60) s.clear(); s.put(v, url); };
+    return c;
+  });
+  async function doc(url, init) {
+    const ask = (cols) => origFetch(url.replace(/([?&]select=)([^&]*)/, (_, a, b) => a + cols(b)), init);
+    const answer = (body) => new Response(body, { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+    if (!kept.has(url)) kept.set(url, (await shelf('readonly', (s) => s.get(url))) || null);
+    const k = kept.get(url);
+    if (k) {
+      const r = await ask(() => '_x:xmin');
+      if (r.ok && ((await r.text()).match(/\d+(?="\})/g) || []).sort().join() === k.no) return answer(k.body);
+    }
+    const r = await ask((cols) => cols + ',_x:xmin');
+    if (!r.ok) return origFetch(url, init);
+    const no = [], body = (await r.text()).replace(ROW, (_, n) => { no.push(n); return '}'; });
+    if (body.length >= BIG && no.length) { const v = { no: no.sort().join(), body }; kept.set(url, v); store(v, url); }
+    else if (k) { kept.set(url, null); shelf('readwrite', (s) => s.delete(url)); }
+    return answer(body);
+  }
+  function isDoc(url, init) {
+    if (url.indexOf(DOC) !== 0) return false;
+    const q = new URLSearchParams(url.slice(DOC.length)), h = new Headers(init && init.headers);
+    return (q.get('select') || '').split(',').includes('value') && !h.has('range') && !h.has('prefer') && !/vnd\.pgrst/.test(h.get('accept') || '');
+  }
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (method === 'GET' && typeof input === 'string' && isDoc(url, init)) return doc(url, init);
     if (NTFY.test(url) && init && (method === 'POST' || method === 'PUT')) return viaServer(url, init);
     if (typeof input === 'string' && init) init = withWho(url, init, method);
     const p = origFetch(input, init);
