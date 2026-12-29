@@ -8,6 +8,7 @@
 //   ④ 알림   : 화면이 ntfy.sh 로 보내는 알림을 서버로 넘겨 보내고, 못 가면 화면에 알린다 (기록: ntfy_status.html)
 //   ⑤ 이름   : 다른 주소의 앱(생산일보·재고현황 등)을 열 때 로그인한 이름을 넘겨 앱 변경이력에 남게 한다 (조회: app_change_view.html)
 //   ⑥ 문서   : kv_store 의 큰 문서는 서버에서 바뀌었을 때만 받고, 그대로면 이 기기에 보관한 것을 쓴다
+//   ⑦ 긴 조회: 1,000줄보다 많이 달라고 한 조회(limit=5000 등)는 끝까지 이어 받는다 (서버는 한 번에 1,000줄까지만 준다)
 //  사용자 : 포털(index.html) 로그인(localStorage 'esg_pin_auth') 을 그대로 쓰고,
 //           없으면 PIN 입력 (user_pin.pin_hash 대조). 로그인 없이는 인쇄 내용이 가려진다
 //  IP    : 기록 서버(Edge Function audit-log)가 요청 헤더에서 확인한다
@@ -265,10 +266,39 @@
     const q = new URLSearchParams(url.slice(DOC.length)), h = new Headers(init && init.headers);
     return (q.get('select') || '').split(',').includes('value') && !h.has('range') && !h.has('prefer') && !/vnd\.pgrst/.test(h.get('accept') || '');
   }
+  // ---------- ⑦ 1,000줄이 넘는 조회는 끝까지 이어 받는다 ----------
+  //   서버는 limit 을 얼마로 주든 한 번에 1,000줄까지만 준다. limit=5000 으로 물은 화면은 나머지가 말없이 빠져 기간 조회·엑셀·합계·백업이 적게 나왔다.
+  //   첫 답이 1,000줄로 꽉 찼을 때만, 차례가 한 가지로 정해지게(끝에 id, id 가 없으면 받은 열 전부) 하여 물은 만큼 다시 받는다. 중간에 실패하면 실패로 돌려준다.
+  const FULL = 1000;
+  const isFull = (r) => { const m = /^(\d+)-(\d+)\//.exec(r.headers.get('content-range') || ''); return r.ok && !!m && m[2] - m[1] + 1 >= FULL; };
+  function isLong(url, init) {
+    const m = /[?&]limit=(\d+)/.exec(url);
+    if (!m || +m[1] <= FULL || !/\/rest\/v1\/(?!rpc\/)/.test(url)) return false;
+    const h = new Headers(init && init.headers);
+    return !h.has('range') && !/count=/.test(h.get('prefer') || '') && !/vnd\.pgrst/.test(h.get('accept') || '');
+  }
+  async function long(url, init) {
+    const first = await origFetch(url, init);
+    if (!isFull(first)) return first;
+    const row = (await first.clone().json())[0], keys = 'id' in row ? ['id'] : Object.keys(row);
+    if (keys.some((k) => row[k] && typeof row[k] === 'object')) return first;
+    const U = new URL(url, location.href), q = U.searchParams, want = +q.get('limit'), from = +q.get('offset') || 0, out = [];
+    q.set('order', [q.get('order')].concat(keys).filter(Boolean).join(','));
+    for (let n = 0, more = true; more && n < want;) {
+      const ask = [];
+      for (; ask.length < 4 && n < want; n += FULL) { q.set('offset', from + n); q.set('limit', Math.min(FULL, want - n)); ask.push(origFetch(U.href, init)); }
+      const got = await Promise.all(ask), bad = got.find((r) => !r.ok);
+      if (bad) return bad.status === 400 ? first : bad;
+      for (const r of got) { const t = (await r.text()).trim().slice(1, -1).trim(); if (t) out.push(t); }
+      more = isFull(got[got.length - 1]);
+    }
+    return new Response('[' + out.join(',') + ']', { status: 200, headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
     if (method === 'GET' && typeof input === 'string' && isDoc(url, init)) return doc(url, init);
+    if (method === 'GET' && typeof input === 'string' && isLong(url, init)) return long(url, init);
     if (NTFY.test(url) && init && (method === 'POST' || method === 'PUT')) return viaServer(url, init);
     if (typeof input === 'string' && init) init = withWho(url, init, method);
     const p = origFetch(input, init);
