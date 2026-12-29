@@ -99,7 +99,7 @@ def sync_material_input():
 - 못 찾으면 `status='manual'` 로 저장 → 동기화 대상 아님
 
 ## 5. 확인 방법
-- 화면: 소재 장착 화면의 장착중 카드에 `⏳ PIMMES 대기 / ✅ PIMMES 반영 / ❌ 오류 / ✋ 직접투입` 표시
+- 화면: QR 장착 완료 화면(휴대폰·키오스크)에 PIMMES 로트가 장착한 코일과 다르면 `⚠️ MES는 아직 …입니다 / PIMMES에서 [원소재 투입]을 눌러 주세요` 안내가 뜬다. 투입이 반영되면 안내가 사라진다
 - 조회: `select id, machine_code, heat_no, receipt_no, status, error_msg, input_time from mes_material_input order by id desc;`
 - PIMMES 키오스크 화면의 **소재로트**가 `heat_no` 로 바뀌면 정상
 
