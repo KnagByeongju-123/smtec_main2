@@ -197,8 +197,9 @@ sealed class Cell { public int Adv, Ht; public int[] X, Y, C; }   // 비교할 �
 sealed class Fnt
 {
     public readonly string Face; public readonly int Px, Wt, Q; public int Ht; IntPtr h; readonly Dictionary<int, Cell> cells = new Dictionary<int, Cell>();
-    public static readonly int[] Colors = { 0x000000, 0xFF0000, 0x0000FF };
-    public Fnt(string f, int px, int wt, int q) { Face = f; Px = px; Wt = wt; Q = q; h = W.CreateFontW(-px, 0, 0, 0, wt, 0, 0, 0, 1, 0, 0, (uint)q, 0, f); Ht = Get('0', 0).Ht; }
+    public static int[] Colors = { 0x000000, 0xFF0000, 0x0000FF };
+    /* 영문 이름 글꼴은 영문 글자표로 만든다 (한글 윈도우에서 다른 글꼴로 바뀌지 않게) */
+    public Fnt(string f, int px, int wt, int q) { Face = f; Px = px; Wt = wt; Q = q; h = W.CreateFontW(-px, 0, 0, 0, wt, 0, 0, 0, (uint)(f.Length > 0 && f[0] < 128 ? 0 : 1), 0, 0, (uint)q, 0, f); Ht = Get('0', 0).Ht; }
     public void Free() { if (h != IntPtr.Zero) W.DeleteObject(h); h = IntPtr.Zero; }
     public Pix Shape(string s, out int adv) { return W.Draw(h, s, 0, out adv); }
     public override string ToString() { return Face + "|" + Px + "|" + Wt + "|" + Q; }
@@ -213,6 +214,17 @@ sealed class Fnt
         int[] ka = k.ToArray(), va = v.ToArray(); Array.Sort(ka, va); c.X = new int[va.Length]; c.Y = new int[va.Length]; c.C = new int[va.Length];
         foreach (int i in va) { c.X[n] = i % p.Wd; c.Y[n] = i / p.Wd; c.C[n++] = p.P[i]; }
         cells[key] = c; return c;
+    }
+    /* 검정·빨강·파랑 말고 다른 글자색이 쓰였으면 더한다 (8가지까지). 가로로 3점 이상 같은 색인 곳만 세어 글자 가장자리의 번짐은 뺀다 */
+    public static void More(Pix g, Rectangle r)
+    {
+        r.Intersect(new Rectangle(1, 0, g.Wd - 2, g.Ht)); Dictionary<int, int> n = new Dictionary<int, int>(); int v;
+        for (int y = r.Y; y < r.Bottom; y++) for (int x = r.X; x < r.Right; x++) { int i = y * g.Wd + x, c = g.P[i]; if (g.P[i - 1] == c && g.P[i + 1] == c && Pix.Diff(c, 0xFFFFFF) >= 128) n[c] = n.TryGetValue(c, out v) ? v + 1 : 1; }
+        while (Colors.Length < 8)
+        {
+            int best = -1, bn = 7; foreach (KeyValuePair<int, int> k in n) { bool have = false; foreach (int c in Colors) if (Pix.Diff(c, k.Key) < 12) have = true; if (!have && k.Value > bn) { bn = k.Value; best = k.Key; } }
+            if (best < 0) return; int[] a = new int[Colors.Length + 1]; Colors.CopyTo(a, 0); a[a.Length - 1] = best; Colors = a; L.og("글자색 추가 " + best.ToString("X6") + " " + bn);
+        }
     }
     /* 그 자리에 그 글자가 있는가 : 뚜렷하게 다른 점이 하나도 없어야 한다 */
     public bool Is(Pix g, int x, int y, char ch, int col)
@@ -598,8 +610,8 @@ static class Rec
         foreach (Shot s in shots) if (tp.Count == 0 || s.T <= tp[0].T || fs.P.Flat()) fs = s;
         foreach (Shot s in new Shot[] { fs, ls })
         {
-            foreach (Kid k in grid) if (list == null && k.R.Height >= 90) { Fnt f = Fnt.Detect(s.P, k.R, false, F ?? now.F, lim); if (f != null) { F = f; list = k; } }
-            foreach (Kid k in grid) if (top == null && k != list && list != null) { Fnt f = Fnt.Detect(s.P, k.R, true, TF ?? now.TF, lim); if (f != null) { TF = f; top = k; before = f.Date(s.P, k.R); } }
+            foreach (Kid k in grid) if (list == null && k.R.Height >= 90) { Fnt f = Fnt.Detect(s.P, k.R, false, F ?? now.F, lim); if (f != null) { F = f; list = k; foreach (Kid x in grid) if (list.R.Contains(x.R) && x.R != list.R && x.R.Height >= 90 && F.Nums(s.P, x.R).Count > 0) list = x; Fnt.More(fs.P, list.R); Fnt.More(ls.P, list.R); } }   // 칸 안에 칸이 있으면 가장 안쪽 칸이 목록이다
+            foreach (Kid k in grid) if (top == null && k != list && list != null) { Fnt f = Fnt.Detect(s.P, k.R, true, TF ?? now.TF, lim); if (f != null) { TF = f; top = k; before = f.Date(s.P, k.R); foreach (Kid x in grid) if (x != list && top.R.Contains(x.R) && x.R != top.R && f.Date(s.P, x.R) != null) top = x; } }
         }
         List<KeyValuePair<string, Pix>> im = new List<KeyValuePair<string, Pix>>();
         if (list == null) { skip[sig] = miss + 1; L.og("목록을 읽지 못함 " + cls + " " + rect.Width + "x" + rect.Height); if (hint && looks++ < 3) { im.Add(new KeyValuePair<string, Pix>("last", ls.P)); Net.Report("look", 0, Info("목록을 읽지 못함", null), im); } return; }
@@ -734,7 +746,7 @@ static class Act
         Prof p = Prof.Now; Pix a = null, got = null; List<Num> o = null; long blank = 0;
         if (Until(15000, delegate
         {
-            if (!Shown(pop)) throw Busy("창이 닫힘"); Pix g = Look(pop); if (g == null || !g.Same(a)) { a = g; blank = 0; Thread.Sleep(120); return false; } o = p.F.Nums(g, p.LR); if (o.Count > 0) { got = g; return true; }
+            if (!Shown(pop)) throw Busy("창이 닫힘"); Pix g = Look(pop); if (g == null || !g.Same(a)) { a = g; blank = 0; Thread.Sleep(120); return false; } Fnt.More(g, p.LR); o = p.F.Nums(g, p.LR); if (o.Count > 0) { got = g; return true; }
             if (blank == 0) blank = P.T; if (P.T - blank > (TopDate(g) != null ? 1500 : 9000) && Rec.Empty(g, p.LR, p.Ry)) { got = g; return true; } Thread.Sleep(120); return false;
         })) { ns = o; return got; }
         Fnt f = a == null ? null : Fnt.Detect(a, p.LR, false, null, P.T + 40000); if (f == null) { Snap("list", pop); throw Hand("목록 글자를 읽지 못함"); }
@@ -765,7 +777,7 @@ static class Act
     /* 알림창에 대신 답할 단추 : 사람이 눌렀던 단추(이 코일에 대한 물음일 때만), 단추가 하나뿐이면 그것 */
     static Kid Answer(Dlg d, Job j)
     {
-        bool know = false; if (!d.Edit) foreach (string[] x in Prof.Now.D) if (x[0] == d.Sig) { know = true; if (d.About(j)) foreach (Kid k in d.B) if (Pim.N(k.T) == x[1]) return k; } if (!know) said = d.Say; return d.B.Count == 1 && !d.Edit ? d.B[0] : null;
+        bool know = false; if (!d.Edit) foreach (string[] x in Prof.Now.D) if (x[0] == d.Sig) { know = true; if (d.About(j)) foreach (Kid k in d.B) if (Pim.N(k.T) == x[1] && (x[1].Length > 0 || "" + k.Id == x[2])) return k; } if (!know) said = d.Say; return d.B.Count == 1 && !d.Edit ? d.B[0] : null;
     }
 
     static Res Do(Job j, bool dry)
@@ -844,7 +856,7 @@ static class Act
     }
     static void End(Job j, Res r)
     {
-        L.og("끝 #" + j.Id + " " + r.St + " " + r.Msg); if (r.St == "synced") { P.Cf["ok"] = "" + (P.Cf.Int("ok") + 1); P.Cf.Save(); Ui.Hold(0, "✔ " + j.Lot + " 투입 완료", DateTime.Now.ToString("HH:mm") + " · " + r.Msg, 600000); } else Ui.Hold(3, j.Lot + " 은 직접 눌러 주세요", r.Msg, 1800000); Net.Result(j.Id, r.St, r.Msg, true);
+        L.og("끝 #" + j.Id + " " + r.St + " " + r.Msg); if (r.St == "synced") { P.Cf["ok"] = "" + (P.Cf.Int("ok") + 1); P.Cf.Save(); Ui.Hold(0, j.Lot + " 투입 완료", DateTime.Now.ToString("HH:mm") + " · " + r.Msg, 600000); } else Ui.Hold(3, j.Lot + " 은 직접 눌러 주세요", r.Msg, 1800000); Net.Result(j.Id, r.St, r.Msg, true);
     }
 }
 
@@ -871,7 +883,7 @@ sealed class Ui : Form
 /* ───────────── 설치 화면 ───────────── */
 sealed class Setup : Form
 {
-    readonly Label info = new Label(), net = new Label(); readonly List<Button> bs = new List<Button>(); string pick = ""; volatile string nt = "서버 연결 확인 중…"; readonly Button go = new Button(), del = new Button();
+    readonly Label info = new Label(), net = new Label(); readonly List<Button> bs = new List<Button>(); string pick = ""; volatile string nt = "서버 연결 확인 중…"; volatile bool fail; readonly Button go = new Button(), del = new Button();
     static Font Fo(int px, bool b) { return new Font("맑은 고딕", px, b ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel); }
     public Setup()
     {
@@ -881,7 +893,7 @@ sealed class Setup : Form
         for (int i = 0; i < m.Length; i++) { string[] a = m[i].Split('|'); Button b = new Button(); b.Text = int.Parse(a[1]) + "호기\n" + a[2] + "톤"; b.Tag = m[i]; b.Font = Fo(17, true); b.SetBounds(20 + i % 5 * 121, 86 + i / 5 * 81, 115, 75); b.FlatStyle = FlatStyle.Flat; b.Click += delegate(object s, EventArgs e) { Pick((string)((Button)s).Tag); }; bs.Add(b); Controls.Add(b); }
         net.Font = Fo(14, false); net.SetBounds(20, 496, 600, 24); Controls.Add(net); go.Font = Fo(19, true); go.SetBounds(20, 528, 430, 68); go.FlatStyle = FlatStyle.Flat; go.BackColor = Color.FromArgb(203, 213, 225); go.ForeColor = Color.White; go.Text = "호기를 먼저 누르세요"; go.Enabled = false; go.Click += delegate { Install(); }; Controls.Add(go); del.Font = Fo(15, false); del.SetBounds(460, 528, 160, 68); del.FlatStyle = FlatStyle.Flat; del.Text = P.Installed ? "끄고 지우기" : "취소"; del.Click += delegate { if (P.Installed) { if (MessageBox.Show(this, "이 키오스크에서 소재 자동투입을 끄고 지울까요?", "지우기", MessageBoxButtons.YesNo) == DialogResult.Yes) { P.Remove(); MessageBox.Show(this, "지웠습니다.", "소재 자동투입"); Close(); } } else Close(); }; Controls.Add(del);
         string now = P.Cf["mc"], see = ""; if (Pim.Find()) see = Pim.Machine(); info.Text = (Pim.Main == IntPtr.Zero ? "MES 화면을 찾지 못했습니다. PIMMES를 켜 두면 됩니다." : "MES 화면을 찾았습니다." + (see.Length > 0 ? " 화면에는 " + Ho(see) + "라고 나옵니다." : "")) + (now.Length > 0 ? " 지금 설정: " + Ho(now) : "");
-        if (now.Length > 0) Pick(now); else if (see.Length > 0) Pick(see); Thread t = new Thread(delegate() { try { Net.Rpc("kiosk_poll", J.O("p_machine", "", "p_ver", P.VER).S); nt = "✔ 서버에 연결됐습니다."; } catch (Exception e) { nt = "✖ 서버에 연결할 수 없습니다. 이 PC에 인터넷이 되는지 확인해 주세요. (" + e.Message + ")"; } }); t.IsBackground = true; t.Start(); System.Windows.Forms.Timer w = new System.Windows.Forms.Timer(); w.Interval = 200; w.Tick += delegate { if (net.Text != nt) { net.Text = nt; net.ForeColor = nt[0] == '✖' ? Color.Red : Color.FromArgb(22, 101, 52); } }; w.Start();
+        if (now.Length > 0) Pick(now); else if (see.Length > 0) Pick(see); Thread t = new Thread(delegate() { try { Net.Rpc("kiosk_poll", J.O("p_machine", "", "p_ver", P.VER).S); nt = "서버에 연결됐습니다."; } catch (Exception e) { fail = true; nt = "서버에 연결할 수 없습니다. 이 PC에 인터넷이 되는지 확인해 주세요. (" + e.Message + ")"; } }); t.IsBackground = true; t.Start(); System.Windows.Forms.Timer w = new System.Windows.Forms.Timer(); w.Interval = 200; w.Tick += delegate { if (net.Text != nt) { net.Text = nt; net.ForeColor = fail ? Color.Red : Color.FromArgb(22, 101, 52); } }; w.Start();
     }
     static string Ho(string m) { foreach (string x in P.MC) if (x == m || x.StartsWith(m + "|")) return int.Parse(x.Split('|')[1]) + "호기"; return m; }
     void Pick(string m) { foreach (string x in P.MC) if (x == m || x.StartsWith(m + "|")) pick = x; foreach (Button b in bs) { bool on = (string)b.Tag == pick; b.BackColor = on ? Color.FromArgb(29, 78, 216) : Color.White; b.ForeColor = on ? Color.White : Color.Black; } go.Enabled = true; go.BackColor = Color.FromArgb(22, 163, 74); go.Text = Ho(pick) + "로 설치"; }
