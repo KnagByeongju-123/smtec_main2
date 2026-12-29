@@ -4,7 +4,7 @@
 <script src="audit.js?v=9"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>🏷️ 호기 미기재 입력 v1.1</title>
+<title>🏷️ 호기 미기재 입력 v1.2</title>
 <!-- 호기 미기재 입력 v1.0 — 호기(ho)가 비어 있는 출하검사에 호기를 사후 입력 (SPC 보고서는 호기 표기 필수)
      - 고객사·기간을 고르면 호기 없는 검사를 날짜·품번군(IW/OW 묶음)별로 보여 줌
      - 한 검사에 측정 세트가 2개(같은 날 2개 호기 생산) 있으면 세트마다 호기를 따로 고름 → 2번째 세트는 새 검사로 분리 저장
@@ -56,7 +56,7 @@ label.chk{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:va
 </head>
 <body>
 <div class="top"><div class="topin">
-  <h1>🏷️ 호기 미기재 입력 <small>v1.1 · SPC 보고서 호기 표기 필수</small></h1>
+  <h1>🏷️ 호기 미기재 입력 <small>v1.2 · SPC 보고서 호기 표기 필수</small></h1>
   <select id="fCust"></select>
   <input type="date" id="fFrom"> ~ <input type="date" id="fTo">
   <button class="btn" id="btnLoad">조회</button>
@@ -111,6 +111,10 @@ async function api(path, opt = {}) {
   const t = await r.text(); if (!r.ok) throw new Error(r.status + ' ' + t.slice(0, 200)); return t ? JSON.parse(t) : null;
 }
 const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
+// 서버는 한 번에 1,000줄까지만 준다 → 끝까지 받는다 (전에는 잘려서 일부 검사만 보였다)
+const all = async (path) => { const o = []; for (;;) { const r = await api(`${path}&limit=1000&offset=${o.length}`) || []; o.push(...r); if (r.length < 1000) return o; } };
+// id 를 n 개씩 나눠 6묶음씩 함께 받는다 (결과 차례는 나눈 차례 그대로)
+const byIds = async (ids, n, path) => { const o = []; for (const g of chunk(chunk(ids, n), 6)) (await Promise.all(g.map(c => all(path(c))))).forEach(r => o.push(...r)); return o; };
 /* 고객사 이름 통일 (spc.html 과 같음) */
 const CUST_ORDER = ['SKF SBC', 'SKF Seal', '부강스프링', '세동', '진양오일씰', '일진', '우창산업'];
 function custOf(c) { const s = String(c || '').trim(); if (!s) return '미지정';
@@ -141,13 +145,11 @@ async function load() {
   try {
     // 특별특성 항목 (표시·참고용)
     SPEC = new Map();
-    for (const c of chunk(pid, 80)) (await api(`qc_part_spec?select=id,part_id,item_no,item_name,special_char,lsl,usl&part_id=in.(${c})&is_visual=not.is.true`) || []).forEach(s => SPEC.set(s.id, s));
+    (await byIds(pid, 80, c => `qc_part_spec?select=id,part_id,item_no,item_name,special_char,lsl,usl&part_id=in.(${c})&is_visual=not.is.true&order=id`)).forEach(s => SPEC.set(s.id, s));
     // 호기 없는 검사
-    INSP = [];
-    for (const c of chunk(pid, 80)) INSP.push(...(await api(`qc_shipping_inspection?select=id,part_id,inspection_date,inspection_time,lot_no,inspector&ho=is.null&part_id=in.(${c})&inspection_date=gte.${from}&inspection_date=lte.${to}&order=inspection_date,id`) || []));
+    INSP = await byIds(pid, 80, c => `qc_shipping_inspection?select=id,part_id,inspection_date,inspection_time,lot_no,inspector&ho=is.null&part_id=in.(${c})&inspection_date=gte.${from}&inspection_date=lte.${to}&order=inspection_date,id`);
     // 측정값 (id 순서 = 입력 순서 → 같은 항목이 두 번 나오면 2번째 세트)
-    const ms = [];
-    for (const c of chunk(INSP.map(i => i.id), 40)) ms.push(...(await api(`qc_shipping_measurement?select=id,inspection_id,spec_id,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12&inspection_id=in.(${c})&order=id`) || []));
+    const ms = await byIds(INSP.map(i => i.id), 40, c => `qc_shipping_measurement?select=id,inspection_id,spec_id,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12&inspection_id=in.(${c})&order=id`);
     const byI = new Map(INSP.map(i => [i.id, i]));
     INSP.forEach(i => { i.p = PN.get(i.part_id); i.sets = []; });
     const seen = new Map();
@@ -163,18 +165,15 @@ async function load() {
 async function loadRef(parts) {
   const pid = parts.map(p => p.id), since = new Date(Date.now() - 365 * 864e5+324e5).toISOString().slice(0, 10);
   const scIds = [...SPEC.values()].filter(s => isSC(s.special_char) && s.lsl != null && s.usl != null).map(s => s.id);
-  const ins = [];
-  for (const c of chunk(pid, 80)) ins.push(...(await api(`qc_shipping_inspection?select=id,part_id,ho&ho=not.is.null&part_id=in.(${c})&inspection_date=gte.${since}`) || []));
+  const ins = await byIds(pid, 80, c => `qc_shipping_inspection?select=id,part_id,ho&ho=not.is.null&part_id=in.(${c})&inspection_date=gte.${since}&order=id`);
   const hoOf = new Map(ins.map(i => [i.id, +i.ho]));
   HOS = [...new Set(ins.map(i => +i.ho))].sort((a, b) => a - b);
   GHO = new Map(); // 품번군 → 쓴 호기
   ins.forEach(i => { const p = parts.find(x => x.id === i.part_id); if (!p) return; const g = grp(p.part_number); if (!GHO.has(g)) GHO.set(g, new Set()); GHO.get(g).add(+i.ho); });
   if (!scIds.length || !ins.length) { $('ref').textContent = '호기가 적힌 특별특성 검사가 없습니다.'; return; }
   const acc = new Map();
-  for (const c of chunk(ins.map(i => i.id), 60)) {
-    const ms = await api(`qc_shipping_measurement?select=inspection_id,spec_id,x1,x2,x3,x4,x5&inspection_id=in.(${c})&spec_id=in.(${scIds})`) || [];
-    ms.forEach(m => { const v = vals(m); if (!v.length) return; const k = m.spec_id + '|' + hoOf.get(m.inspection_id), o = acc.get(k) || { s: 0, n: 0 }; o.s += mean(v); o.n++; acc.set(k, o); });
-  }
+  (await byIds(ins.map(i => i.id), 60, c => `qc_shipping_measurement?select=inspection_id,spec_id,x1,x2,x3,x4,x5&inspection_id=in.(${c})&spec_id=in.(${scIds})&order=id`))
+    .forEach(m => { const v = vals(m); if (!v.length) return; const k = m.spec_id + '|' + hoOf.get(m.inspection_id), o = acc.get(k) || { s: 0, n: 0 }; o.s += mean(v); o.n++; acc.set(k, o); });
   const specs = [...new Set([...acc.keys()].map(k => +k.split('|')[0]))].map(id => SPEC.get(id)).filter(Boolean)
     .sort((a, b) => grp(parts.find(p => p.id === a.part_id).part_number).localeCompare(grp(parts.find(p => p.id === b.part_id).part_number)) || a.part_id - b.part_id);
   const hs = [...new Set([...acc.keys()].map(k => +k.split('|')[1]))].sort((a, b) => a - b);
