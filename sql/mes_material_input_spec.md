@@ -8,7 +8,8 @@
 > **남은 일**: 그 PC 에서 `tools/MES연동확인.bat` 실행(읽기 전용) → PIMMES 가 [투입장착] 때 남기는 기록 확인 → 프로그램 작성 → 연습(`dry`) → 1호기부터 켜기.
 > - 그 PC 찾기: 그 PC 의 브라우저에서 `localhost:5100/api/health` 가 열린다 (동기화 프로그램의 주소. [소재입고 오류 관리]의 [전체 동기화 실행]도 그 PC 에서만 된다)
 > - 그 PC 가 꺼져 있는 동안에는 투입이 밀린다. 저녁·야간 작업까지 자동으로 하려면 켜 두는 시간을 정해야 한다
-> - 완료 화면은 **프로그램이 살아 있을 때만** 자동으로 안내해야 한다. 지금 `material_qr.js` 는 키오스크 도우미의 신호(`kiosk_helper.active`)를 보므로, 프로그램을 만들 때 그 신호를 사무실 PC 프로그램의 것으로 바꾼다
+> - 완료 화면은 **프로그램이 살아 있을 때만** 자동으로 안내한다. 사무실 PC 프로그램은 `kiosk_helper` 에 `machine_code='*'` 한 줄로 살아 있음을 남기고, `material_qr.js`(v17)가 그 줄을 본다. 프로그램이 꺼지면 90초 안에 `[원소재 투입]을 눌러 주세요` 안내로 돌아간다
+> - 서버 쪽(`sql/kiosk_input.sql` 의 `mes_agent_poll` 등)은 만들어 시험까지 했고 **실제 서버에는 아직 반영하지 않았다.** 프로그램을 켜기 전에 반영한다
 
 ## 1. 목적
 현장에서 **휴대폰·키오스크로 코일 QR을 찍어 장착**하면, PIMMES 키오스크의 **[원소재 투입] → [투입장착]**을 따로 누르지 않아도 PIMMES에 투입이 등록되게 한다.
@@ -70,23 +71,27 @@
 | `{"mode":"on","machines":["007"]}` | 적힌 설비만 PIMMES 에 넣음 | 그 설비에서 `MES에 자동으로 투입하는 중` → `MES 투입 완료`. 자동으로 안 되면(`manual`·`error`) 지금 안내와 사유 |
 | `{"mode":"on"}` | 모든 설비 | 모든 설비 |
 
-## 3. 동기화 프로그램 처리 순서
-한 대의 PC에서만 실행한다. **5초마다** 아래를 되풀이한다 (완료 화면을 보고 있는 동안 결과가 나와야 한다).
+## 3. 사무실 PC 프로그램 처리 순서
+한 대의 PC에서만 실행한다 (서버가 설치 번호로 확인해 두 번째 것은 쉬게 한다). **5초마다** 아래를 되풀이한다 (완료 화면을 보고 있는 동안 결과가 나와야 한다).
+대기 목록을 직접 읽고 고치지 않고 **서버 함수만 부른다** (`sql/kiosk_input.sql`).
 
-1. `status` 가 `pending`·`processing` 인 행을 `id` 순으로 조회
-   `GET /rest/v1/mes_material_input?status=in.(pending,processing)&order=id.asc&limit=50`
-   (`processing` 은 처리하다 프로그램이 꺼진 행이다. 처음부터 다시 판단하므로 두 번 등록되지 않는다)
-2. 아래 **자동 등록하지 않는 경우**를 확인한다. PIMMES 가 응답하지 않으면 아무것도 바꾸지 않고 다음 번에 다시 한다
-3. 한 건씩 `processing` 으로 바꾼다. `?id=eq.{id}&status=eq.{읽은 상태}` 조건으로 PATCH 하고 0건이면 건너뛴다 (그 사이 취소됨)
+1. `rpc/mes_agent_poll(p_inst, p_ver, p_ready, p_state)` 를 부른다 → `{mode, every, rows:[{id, mc, receipt_no, heat_no, kg, at, status, retry}]}`
+   - 이 호출이 **살아 있음 신호**다. `p_ready` 는 지금 PIMMES 에 접속돼 있는지, `p_inst` 는 그 PC 에 한 번 만들어 둔 설치 번호
+   - 서버가 켜진 설비마다 **마지막에 찍은 1건만** 골라 준다. 아래 표의 2·3·5번과 규격 불일치는 서버가 걸러 `manual` 로 바꾼다
+   - `status` 가 `processing` 인 행은 처리하다 프로그램이 꺼진 것이다. 처음부터 다시 판단하므로 두 번 등록되지 않는다
+   - `other: true` 가 오면 다른 곳에서 이미 돌고 있는 것이다 → 아무것도 하지 않는다
+2. 받은 행마다 PIMMES 를 읽어 아래 표의 1·4·6·7번을 확인한다. PIMMES 가 응답하지 않으면 아무것도 바꾸지 않고 다음 번에 다시 한다
+3. `rpc/kiosk_result(설비, id, 'processing')` 으로 잡는다. `false` 면 건너뛴다 (그 사이 취소됨)
 4. **PIMMES 원소재 투입 등록** — 키오스크 [원소재 투입]과 같은 결과가 나와야 한다
-   - 행에서는 설비 `machine_code`, 입고번호 `receipt_no`, 투입시각 `input_time` 만 쓴다
+   - 행에서는 설비 `mc`, 입고번호 `receipt_no`, 투입시각 `at` 만 쓴다
    - 로트·품목·중량은 그 입고번호로, 작업지시·소요량은 그 설비로 **등록할 때 PIMMES 에서 다시 읽는다** (대기 목록의 값은 참고용이고, 멈춘 동안 작업이 바뀌었을 수 있다). 다시 읽은 로트가 `heat_no` 와 다르면 넣지 않고 `error`
    - 키오스크가 읽는 설비 상태(지금 로트·중량)도 같은 트랜잭션에서 맞춘다
    - 이전 코일 종료와 새 코일 투입은 **한 트랜잭션**으로 처리하고, 하나라도 실패하면 모두 되돌린다
-5. PIMMES 를 다시 읽어 그 설비에 걸린 코일이 `receipt_no` 와 같은지 확인
-   - 같으면 `status='synced', synced_at=now(), mes_result=<투입번호>`
-   - 등록이 실패하면 `retry_count+1` 하고 `pending` 으로 돌려 다시 한다. 3번째 실패면 `status='error', error_msg=<사유>`
-   - 등록은 됐는데 걸린 코일이 다르면 다시 하지 않고 바로 `error` (두 번 투입 방지)
+5. PIMMES 를 다시 읽어 그 설비에 걸린 코일이 `receipt_no` 와 같은지 확인하고 `kiosk_result` 로 결과를 남긴다
+   - 같으면 `'synced'` 와 투입번호
+   - 등록이 실패하면 `'pending'` 과 사유 (`retry` 가 1 늘어난다). 3번째 실패면 `'error'`
+   - 등록은 됐는데 걸린 코일이 다르면 다시 하지 않고 바로 `'error'` (두 번 투입 방지)
+   - 대기 목록의 사유(`error_msg`)는 앱에서 읽히므로 **접속 주소·계정·SQL 문장을 적지 않는다.** 자세한 것은 그 PC 의 기록 파일과 `kiosk_report` 에 남긴다
 
 ### MES 가 멈췄을 때 (퍼짐)
 | 멈춘 곳 | QR 장착 | PIMMES 투입 |
@@ -111,80 +116,52 @@
 - 4번은 PIMMES 서버 시계(`SYSDATE`)와 실제 시각의 차이를 보정해서 비교한다
 
 ### 참고 코드 (Python)
-`sb_get`·`sb_patch` 는 프로그램에 있는 Supabase 조회·수정 함수, `pimmes_…` 다섯 개는 새로 만들 함수다. PIMMES 에 접속되지 않으면 예외를 낸다.
+`rpc(이름, 값)` 은 서버 함수를 부르는 함수, `pimmes_…` 다섯 개는 새로 만들 함수다. PIMMES 에 접속되지 않으면 예외를 낸다.
 ```python
-MAX_AGE_H = 72             # 멈췄다 살아난 뒤 이어서 넣어 주는 한도 (주말 포함)
 MAX_RETRY = 3
 
-def link():
-    """켜고 끄는 설정 → (mode, 설비 목록 또는 None). 못 읽으면 꺼진 것으로 본다"""
-    try:
-        v = (sb_get("kv_store", key="eq.mes_input_link_v1") or [{}])[0].get("value") or {}
-        return v.get("mode"), v.get("machines")
-    except Exception:
-        return None, None
-
-def decide(r, now):
-    """등록해도 되면 None, 아니면 (상태, 사유). 'pending' 은 다음 번에 다시 확인"""
-    mc, at = r["machine_code"], datetime.fromisoformat(r["input_time"])
+def decide(r):
+    """등록해도 되면 None, 아니면 (상태, 사유). 'pending' 은 다음 번에 다시 확인. 2·3·5번은 서버가 이미 걸렀다"""
+    mc = r["mc"]
     if pimmes_current_receipt(mc) == r["receipt_no"]:
         return "synced", "기존 투입"
-    last = sb_get("mes_material_input", machine_code=f"eq.{mc}", status="neq.cancelled", order="id.desc", limit=1)
-    if last and last[0]["id"] != r["id"]:
-        return "manual", "같은 설비에 다음 코일이 찍힘"
-    if not sb_get("material_attachment", id=f"eq.{r['attachment_id']}", status="eq.attached", limit=1):
-        return "manual", "우리 기록에서 이미 탈착된 코일"
     on = pimmes_last_input_time(mc)
-    if on and on > at:
+    if on and on > r["at"]:
         return "manual", "찍은 뒤에 PIMMES 에서 다른 코일을 투입함"
-    if (now - at).total_seconds() > MAX_AGE_H * 3600:
-        return "manual", f"{MAX_AGE_H}시간이 지나 자동 등록하지 않음"
-    if not pimmes_coil_available(r["receipt_no"]):
+    if not pimmes_coil_available(r["receipt_no"], r["heat_no"]):
         return "manual", "PIMMES 에서 이미 종료·분할됐거나 다른 설비에 걸린 코일"
     if not pimmes_current_wo(mc):
-        return "pending", "작업지시를 기다리는 중"
+        return "pending", None                      # 작업지시가 잡히면 그때 넣는다
     return None
 
-def sync_material_input():
-    mode, machines = link()
-    if mode not in ("dry", "on"):
+def cycle(inst, ready):
+    p = rpc("mes_agent_poll", {"p_inst": inst, "p_ver": VER, "p_ready": ready, "p_state": STATE})
+    if p.get("other") or p["mode"] not in ("dry", "on"):
         return
-    now = datetime.now(timezone.utc)
-    for r in sb_get("mes_material_input", status="in.(pending,processing)", order="id.asc", limit=50):
-        if isinstance(machines, list) and r["machine_code"] not in machines:
-            continue
+    for r in p.get("rows") or []:
+        done = lambda st, msg=None: rpc("kiosk_result", {"p_machine": r["mc"], "p_id": r["id"], "p_status": st, "p_msg": msg})
         try:
-            skip = decide(r, now)
-        except Exception as e:                      # PIMMES 가 멈춤 → 대기로 두고 살아나면 넣는다
-            print("[대기] PIMMES 응답 없음:", e)
+            skip = decide(r)
+        except Exception:                           # PIMMES 가 멈춤 → 대기로 두고 살아나면 넣는다
             return
-        if mode == "dry":                           # 시험: PIMMES 에 넣지 않고 기록만
-            print("[시험]", r["id"], r["machine_code"], r["heat_no"], skip or "투입 등록 대상")
+        if p["mode"] == "dry":                      # 연습: PIMMES 에 넣지 않고 기록만
+            rpc("kiosk_report", {"p_machine": r["mc"], "p_ver": VER, "p_kind": "dry", "p_input": r["id"], "p_data": {"would": skip or "투입"}})
             continue
-        if skip and skip[0] == "pending":
-            continue
-        mine = {"id": f"eq.{r['id']}"}
-        if not sb_patch("mes_material_input", {**mine, "status": f"eq.{r['status']}"}, {"status": "processing"}):
-            continue                                # 그 사이 취소됨
         if skip:
-            st, why = skip
-            sb_patch("mes_material_input", mine,
-                     {"status": st, "mes_result": why, "synced_at": now.isoformat()} if st == "synced"
-                     else {"status": st, "error_msg": why})
+            if skip[0] != "pending":
+                done(*skip)
             continue
+        if r["status"] == "pending" and not done("processing"):
+            continue                                # 그 사이 취소됨
         try:
             key = pimmes_material_input(r)          # 이전 코일 종료 + 새 코일 투입 (한 트랜잭션)
         except Exception as e:                      # 모두 되돌려진 상태
-            n = r["retry_count"] + 1
-            sb_patch("mes_material_input", mine, {"status": "error" if n >= MAX_RETRY else "pending",
-                                                  "error_msg": str(e)[:500], "retry_count": n})
+            done("error" if r["retry"] + 1 >= MAX_RETRY else "pending", short(e))
             continue
-        if pimmes_current_receipt(r["machine_code"]) == r["receipt_no"]:
-            sb_patch("mes_material_input", mine, {"status": "synced", "mes_result": str(key), "error_msg": None,
-                                                  "synced_at": datetime.now(timezone.utc).isoformat()})
+        if pimmes_current_receipt(r["mc"]) == r["receipt_no"]:
+            done("synced", str(key))
         else:
-            sb_patch("mes_material_input", mine, {"status": "error",
-                                                  "error_msg": f"등록했지만 설비에 걸린 코일이 바뀌지 않음 (투입번호 {key})"})
+            done("error", f"등록했지만 설비에 걸린 코일이 바뀌지 않음 (투입번호 {key})")
 ```
 
 ## 4. 입고번호 찾는 규칙 (화면 쪽, 참고)

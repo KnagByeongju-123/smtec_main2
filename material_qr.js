@@ -451,15 +451,16 @@
     if ((mat.coil_count || 1) <= 1) return lots[0] || mat.cert_heat || mat.heat_no || null;
     return null;   // 여러 코일 LOT 인데 코일 순번을 모름 (목록에서 터치 선택 등)
   }
-  /* 자동 투입 (sql/kiosk_input_spec.md) : 키오스크 도우미가 대기 목록을 읽어 PIMMES [투입장착]을 대신 누른다
-     설정(kv_store) { mode:'on', machines:['007', …] } 이 켜져 있고(machines 를 빼면 모든 설비) 그 호기의 도우미가
-     지금 살아 있을 때만(kiosk_helper.active) 자동으로 본다. 하나라도 아니거나 못 읽으면 → [원소재 투입]을 누르라고 안내 */
+  /* 자동 투입 (sql/mes_material_input_spec.md) : 투입 프로그램이 대기 목록을 읽어 PIMMES 에 대신 넣는다
+     설정(kv_store) { mode:'on', machines:['007', …] } 이 켜져 있고(machines 를 빼면 모든 설비) 투입 프로그램이
+     지금 살아 있을 때만(kiosk_helper.active) 자동으로 본다. 하나라도 아니거나 못 읽으면 → [원소재 투입]을 누르라고 안내
+     kiosk_helper 의 machine_code : '*' = 모든 호기를 맡는 사무실 PC 프로그램, '007' = 그 호기 키오스크의 도우미 */
   const LINK_KEY = 'mes_input_link_v1';
   async function readAuto(req) {   // → 설비코드를 주면 지금 자동으로 들어가는지 답하는 함수
     try {
       const [kv, live] = await Promise.all([req('GET', `kv_store?select=value&key=eq.${LINK_KEY}`), req('GET', 'kiosk_helper?select=machine_code,active')]);
       const v = kv[0].value;
-      return code => v.mode === 'on' && (!Array.isArray(v.machines) || v.machines.includes(code)) && live.some(h => h.machine_code === code && h.active === true);
+      return code => v.mode === 'on' && (!Array.isArray(v.machines) || v.machines.includes(code)) && live.some(h => (h.machine_code === code || h.machine_code === '*') && h.active === true);
     } catch (e) { return () => false; }
   }
   async function queueMesInput(req, opt) {
