@@ -1,12 +1,19 @@
 # PIMMES 원소재 투입 연동 사양 (동기화 프로그램 추가분)
 
-작성 2026-11-03 · 개정 2026-12-29(투입 구조 확인, 자동 등록 제외 조건·켜는 순서, MES가 멈췄을 때 처리 추가)
+작성 2026-11-03 · 개정 2026-12-29(투입 구조 확인, 자동 등록 제외 조건·켜는 순서, MES가 멈췄을 때 처리, 켜고 끄는 설정 추가) · 2026-12-30([투입장착]이 부르는 프로시저 확인, 프로그램 작성)
 대상: 공장 PC의 동기화 프로그램 `mes_monitor.py` (소재 입고 `raw_material_receipt` 를 PIMMES 에 등록하는 프로그램) 담당
 
-> **상태: 화면 쪽은 완료, 프로그램 쪽은 미적용.** QR 장착은 대기 목록에 쌓이지만 이 목록을 읽어 PIMMES 에 넣는 부분이 아직 없다.
+> **2026-12-30 방식 결정: 키오스크 PC 에는 프로그램을 설치하지 않는다. 동기화 프로그램이 있는 사무실 PC 한 대가 모든 호기를 처리한다 = 이 문서의 3장·7장·8장.**
+> 작업자는 QR 만 찍는다. 키오스크마다 설치하는 도우미(`sql/kiosk_input_spec.md`, `tools/키오스크자동투입.bat`)는 만들어 가짜 화면으로 시험까지 했지만 **설치하지 않았다.** 대안으로 남겨 둔다. 두 방식을 함께 켜면 안 된다.
+> **남은 일**: ~~서버 함수 반영~~ → ~~그 PC 에서 `tools/MES자동투입.bat` 실행~~ (2026-12-30 완료) → **연습(`dry`) 중 (2026-12-30 12:32 부터)** → 작업 가지 병합(완료 화면 v17) → 1개 설비부터 켜기 (7장).
+> - 그 PC 찾기: 그 PC 의 브라우저에서 `localhost:5100/api/health` 가 열린다 (동기화 프로그램의 주소. [소재입고 오류 관리]의 [전체 동기화 실행]도 그 PC 에서만 된다)
+> - 그 PC 가 꺼져 있는 동안에는 투입이 밀린다. 저녁·야간 작업까지 자동으로 하려면 켜 두는 시간을 정해야 한다
+> - 완료 화면은 **프로그램이 살아 있을 때만** 자동으로 안내한다. 사무실 PC 프로그램은 `kiosk_helper` 에 `machine_code='*'` 한 줄로 살아 있음을 남기고, `material_qr.js`(v17)가 그 줄을 본다. 프로그램이 꺼지면 90초 안에 `[원소재 투입]을 눌러 주세요` 안내로 돌아간다
+> - 서버 쪽(`sql/kiosk_input.sql` 의 `mes_agent_poll` 등)은 **2026-12-30 실제 서버에 반영했다** (저장소 파일과 같은지 대조함). 켜고 끄는 설정(`mes_input_link_v1`)은 아직 없다 = 꺼짐
+> - 프로그램은 `tools/mes_input_agent/` 에 있고 `tools/MES자동투입.bat` 하나로 묶여 있다. 키오스크 [투입장착] 버튼이 부르는 PIMMES 프로시저를 같은 값으로 부른다 (표에 직접 쓰지 않는다). **시험용 오라클에서만 돌려 봤고 실제 PIMMES 에서는 아직 실행하지 않았다**
 
 ## 1. 목적
-현장에서 **휴대폰·키오스크로 코일 QR을 찍어 장착**하면, PIMMES 키오스크의 **[원소재 투입]**을 따로 누르지 않아도 PIMMES에 투입이 등록되게 한다.
+현장에서 **휴대폰·키오스크로 코일 QR을 찍어 장착**하면, PIMMES 키오스크의 **[원소재 투입] → [투입장착]**을 따로 누르지 않아도 PIMMES에 투입이 등록되게 한다.
 **PIMMES 키오스크가 멈춰(퍼짐) 버튼을 누를 수 없을 때도 QR 한 번으로 끝나야 한다.**
 
 소재 입고 연동(`raw_material_receipt`: pending → synced, `mes_receipt_no`)과 같은 구조로, 방향만 **투입**이다.
@@ -55,22 +62,40 @@
 | `manual` | 입고번호를 못 찾음 → **PIMMES에서 직접 투입**. 또는 이미 교체된 코일 등 자동 등록에서 제외됨(3장) | 화면 또는 동기화 프로그램 |
 | `cancelled` | 잘못된 장착 또는 장착 후 5분 안에 탈착 → **투입 취소** | 화면이 저장 (동기화 프로그램은 건드리지 않음) |
 
-## 3. 동기화 프로그램 처리 순서
-한 대의 PC에서만 실행한다. **5초마다** 아래를 되풀이한다 (완료 화면을 보고 있는 동안 결과가 나와야 한다).
+### 켜고 끄는 설정 (화면과 프로그램이 같은 값을 본다)
+`kv_store` 의 `mes_input_link_v1`. 줄이 없거나 읽지 못하면 꺼진 것으로 본다.
 
-1. `status` 가 `pending`·`processing` 인 행을 `id` 순으로 조회
-   `GET /rest/v1/mes_material_input?status=in.(pending,processing)&order=id.asc&limit=50`
-   (`processing` 은 처리하다 프로그램이 꺼진 행이다. 처음부터 다시 판단하므로 두 번 등록되지 않는다)
-2. 아래 **자동 등록하지 않는 경우**를 확인한다. PIMMES 가 응답하지 않으면 아무것도 바꾸지 않고 다음 번에 다시 한다
-3. 한 건씩 `processing` 으로 바꾼다. `?id=eq.{id}&status=eq.{읽은 상태}` 조건으로 PATCH 하고 0건이면 건너뛴다 (그 사이 취소됨)
-4. **PIMMES 원소재 투입 등록** — 키오스크 [원소재 투입]과 같은 결과가 나와야 한다
-   - 설비 `machine_code`, 입고번호 `receipt_no`, 소재로트 `heat_no`, 품목 `raw_item_code`, 투입시각 `input_time`
-   - 작업지시는 행에 적힌 값이 아니라 **등록할 때 PIMMES 에서 다시 읽은 값**을 쓴다 (멈춘 동안 작업이 바뀌었을 수 있다)
-   - 이전 코일 종료와 새 코일 투입은 **한 트랜잭션**으로 처리하고, 하나라도 실패하면 모두 되돌린다
-5. PIMMES 를 다시 읽어 그 설비에 걸린 코일이 `receipt_no` 와 같은지 확인
-   - 같으면 `status='synced', synced_at=now(), mes_result=<투입번호>`
-   - 등록이 실패하면 `retry_count+1` 하고 `pending` 으로 돌려 다시 한다. 3번째 실패면 `status='error', error_msg=<사유>`
-   - 등록은 됐는데 걸린 코일이 다르면 다시 하지 않고 바로 `error` (두 번 투입 방지)
+| 값 | 프로그램 | 완료 화면 |
+|---|---|---|
+| 없음, `{"mode":"off"}` | 아무것도 하지 않음 | 지금처럼 `[원소재 투입]을 눌러 주세요` |
+| `{"mode":"dry","machines":["007"]}` | 넣지 않고 어떻게 처리할지 기록만 | 위와 같음 |
+| `{"mode":"on","machines":["007"]}` | 적힌 설비만 PIMMES 에 넣음 | 그 설비에서 `MES에 자동으로 투입하는 중` → `MES 투입 완료`. 자동으로 안 되면(`manual`·`error`) 지금 안내와 사유 |
+| `{"mode":"on"}` | 모든 설비 | 모든 설비 |
+
+## 3. 사무실 PC 프로그램 처리 순서
+한 대의 PC에서만 실행한다 (서버가 설치 번호로 확인해 두 번째 것은 쉬게 한다). **5초마다** 아래를 되풀이한다 (완료 화면을 보고 있는 동안 결과가 나와야 한다).
+대기 목록을 직접 읽고 고치지 않고 **서버 함수만 부른다** (`sql/kiosk_input.sql`).
+
+1. `rpc/mes_agent_poll(p_inst, p_ver, p_ready, p_state)` 를 부른다 → `{mode, every, now, rows:[{id, mc, receipt_no, heat_no, kg, at, made, status, retry, own}]}`
+   - `made` 는 서버가 받은 시각(휴대폰 시계와 무관), `own` 은 그 설비에서 앞서 프로그램이 넣은 투입번호
+   - 이 호출이 **살아 있음 신호**다. `p_ready` 는 지금 PIMMES 에 접속돼 있는지, `p_inst` 는 그 PC 에 한 번 만들어 둔 설치 번호
+   - 서버가 켜진 설비마다 **마지막에 찍은 1건만** 골라 준다. 아래 표의 2·3·5번과 규격 불일치는 서버가 걸러 `manual` 로 바꾼다
+   - `status` 가 `processing` 인 행은 처리하다 프로그램이 꺼진 것이다. 처음부터 다시 판단하므로 두 번 등록되지 않는다
+   - `other: true` 가 오면 다른 곳에서 이미 돌고 있는 것이다 → 아무것도 하지 않는다
+2. 받은 행마다 PIMMES 를 읽어 아래 표의 1·4·6·7번을 확인한다. PIMMES 가 응답하지 않으면 아무것도 바꾸지 않고 다음 번에 다시 한다
+3. `rpc/kiosk_result(설비, id, 'processing')` 으로 잡는다. `false` 면 건너뛴다 (그 사이 취소됨)
+4. **PIMMES 원소재 투입 등록** — 키오스크 [투입장착] 버튼이 부르는 프로시저 `P_IMTL_RAW_MAT_ISSUE` 를 같은 값으로 부른다 (6장). **표에 직접 쓰지 않는다**
+   - 행에서는 설비 `mc`, 입고번호 `receipt_no`, 로트 `heat_no`(확인용)만 쓴다
+   - 항번·로트는 그 입고번호로 PIMMES 자재창고 재고에서, 작업지시는 그 설비로 PIMMES 에서 **부를 때 다시 읽는다** (대기 목록의 값은 참고용이고, 멈춘 동안 작업이 바뀌었을 수 있다). 다시 읽은 로트가 `heat_no` 와 다르면 부르지 않고 `error`
+   - 작업지시가 키오스크 화면에 보이는 값과 다르면 부르지 않고 `manual`. 등록자는 그 설비의 최근 투입 기록에 남은 값을 그대로 넘긴다
+   - 이전 코일 종료, 투입 기록, 설비에 걸린 코일, 재고 차감은 프로시저와 PIMMES 의 트리거가 한다. 결과가 `OK` 면 확정하고, 아니면 되돌린다
+5. PIMMES 를 다시 읽어 그 설비에 걸린 코일이 `receipt_no` 와 같은지 확인하고 `kiosk_result` 로 결과를 남긴다
+   - 같으면 `'synced'` 와 투입번호
+   - 등록이 실패하면 `'pending'` 과 사유 (`retry` 가 1 늘어난다). 3번째 실패면 `'error'`
+   - PIMMES 가 받지 않으면(`NG`) `'manual'` 과 PIMMES 가 돌려준 설명
+   - 부르는 도중 접속이 끊기면 `processing` 으로 둔 채 그 설비를 90초 건드리지 않고, 그 뒤 PIMMES 를 읽어 들어갔는지부터 확인한다
+   - 등록은 됐는데 걸린 코일이 다르면 다시 하지 않고 바로 `'error'` (두 번 투입 방지)
+   - 대기 목록의 사유(`error_msg`)는 앱에서 읽히므로 **접속 주소·계정·SQL 문장을 적지 않는다.** 자세한 것은 그 PC 의 기록 파일과 `kiosk_report` 에 남긴다
 
 ### MES 가 멈췄을 때 (퍼짐)
 | 멈춘 곳 | QR 장착 | PIMMES 투입 |
@@ -92,75 +117,11 @@
 | 7 | PIMMES 에 그 설비의 작업지시가 없음 | `pending` 그대로 | 투입 기록에는 작업지시가 항상 있다. 작업지시가 잡히면 그때 넣는다 |
 
 - 로트번호(`heat_no`)만으로 같은 코일인지 판단하지 않는다. 입고마다 같은 번호를 다시 쓰는 업체가 있어 **`receipt_no` 로 비교**한다
-- 4번은 PIMMES 서버 시계(`SYSDATE`)와 실제 시각의 차이를 보정해서 비교한다
+- 4번은 PIMMES 서버 시계(`SYSDATE`)와 서버 시각(`now`)의 차이를 보정하고, 찍은 시각은 서버가 받은 시각(`made`)으로 비교한다. **프로그램이 앞서 찍은 코일을 넣은 것은 '다른 코일 투입'으로 보지 않는다** (투입 기록의 표시 또는 `own` 의 투입번호로 가린다). 앞뒤가 10초 안이면 가리지 않고 `manual`
+- 작업지시를 기다리는 동안에는 `kiosk_result(…, 'wait', 까닭)` 으로 까닭만 남긴다 (상태와 횟수는 그대로)
 
-### 참고 코드 (Python)
-`sb_get`·`sb_patch` 는 프로그램에 있는 Supabase 조회·수정 함수, `pimmes_…` 다섯 개는 새로 만들 함수다. PIMMES 에 접속되지 않으면 예외를 낸다.
-```python
-MAX_AGE_H = 72             # 멈췄다 살아난 뒤 이어서 넣어 주는 한도 (주말 포함)
-MAX_RETRY = 3
-ONLY_MACHINES = {"007"}    # 처음에는 1개 설비만. 전체로 넓힐 때 None
-DRY_RUN = True             # 시험: PIMMES 에 넣지 않고 어떻게 처리할지 기록만
-
-def decide(r, now):
-    """등록해도 되면 None, 아니면 (상태, 사유). 'pending' 은 다음 번에 다시 확인"""
-    mc, at = r["machine_code"], datetime.fromisoformat(r["input_time"])
-    if pimmes_current_receipt(mc) == r["receipt_no"]:
-        return "synced", "기존 투입"
-    last = sb_get("mes_material_input", machine_code=f"eq.{mc}", status="neq.cancelled", order="id.desc", limit=1)
-    if last and last[0]["id"] != r["id"]:
-        return "manual", "같은 설비에 다음 코일이 찍힘"
-    if not sb_get("material_attachment", id=f"eq.{r['attachment_id']}", status="eq.attached", limit=1):
-        return "manual", "우리 기록에서 이미 탈착된 코일"
-    on = pimmes_last_input_time(mc)
-    if on and on > at:
-        return "manual", "찍은 뒤에 PIMMES 에서 다른 코일을 투입함"
-    if (now - at).total_seconds() > MAX_AGE_H * 3600:
-        return "manual", f"{MAX_AGE_H}시간이 지나 자동 등록하지 않음"
-    if not pimmes_coil_available(r["receipt_no"]):
-        return "manual", "PIMMES 에서 이미 종료·분할됐거나 다른 설비에 걸린 코일"
-    if not pimmes_current_wo(mc):
-        return "pending", "작업지시를 기다리는 중"
-    return None
-
-def sync_material_input():
-    now = datetime.now(timezone.utc)
-    for r in sb_get("mes_material_input", status="in.(pending,processing)", order="id.asc", limit=50):
-        if ONLY_MACHINES and r["machine_code"] not in ONLY_MACHINES:
-            continue
-        try:
-            skip = decide(r, now)
-        except Exception as e:                      # PIMMES 가 멈춤 → 대기로 두고 살아나면 넣는다
-            print("[대기] PIMMES 응답 없음:", e)
-            return
-        if DRY_RUN:
-            print("[시험]", r["id"], r["machine_code"], r["heat_no"], skip or "투입 등록 대상")
-            continue
-        if skip and skip[0] == "pending":
-            continue
-        mine = {"id": f"eq.{r['id']}"}
-        if not sb_patch("mes_material_input", {**mine, "status": f"eq.{r['status']}"}, {"status": "processing"}):
-            continue                                # 그 사이 취소됨
-        if skip:
-            st, why = skip
-            sb_patch("mes_material_input", mine,
-                     {"status": st, "mes_result": why, "synced_at": now.isoformat()} if st == "synced"
-                     else {"status": st, "error_msg": why})
-            continue
-        try:
-            key = pimmes_material_input(r)          # 이전 코일 종료 + 새 코일 투입 (한 트랜잭션)
-        except Exception as e:                      # 모두 되돌려진 상태
-            n = r["retry_count"] + 1
-            sb_patch("mes_material_input", mine, {"status": "error" if n >= MAX_RETRY else "pending",
-                                                  "error_msg": str(e)[:500], "retry_count": n})
-            continue
-        if pimmes_current_receipt(r["machine_code"]) == r["receipt_no"]:
-            sb_patch("mes_material_input", mine, {"status": "synced", "mes_result": str(key), "error_msg": None,
-                                                  "synced_at": datetime.now(timezone.utc).isoformat()})
-        else:
-            sb_patch("mes_material_input", mine, {"status": "error",
-                                                  "error_msg": f"등록했지만 설비에 걸린 코일이 바뀌지 않음 (투입번호 {key})"})
-```
+### 프로그램
+흐름은 `tools/mes_input_agent/core.py` 의 `decide()`·`Agent.step()`, PIMMES 를 읽고 부르는 부분은 `pimmes.py` 에 있다. 파일 구성·안전 장치·시험은 `tools/mes_input_agent/README.md`.
 
 ## 4. 입고번호 찾는 규칙 (화면 쪽, 참고)
 - 코일 라벨 QR = `material_attach.html?cert=<inspection_certs.id>&c=<코일순번>`
@@ -170,7 +131,7 @@ def sync_material_input():
 - 못 찾으면 `status='manual'` 로 저장 → 동기화 대상 아님
 
 ## 5. 확인 방법
-- 화면: QR 장착 완료 화면(휴대폰·키오스크)에 PIMMES 로트가 장착한 코일과 다르면 `⚠️ MES는 아직 …입니다 / PIMMES에서 [원소재 투입]을 눌러 주세요` 안내가 뜬다. 투입이 반영되면 안내가 사라진다
+- 화면: QR 장착 완료 화면(휴대폰·키오스크)에 PIMMES 로트가 장착한 코일과 다르면 `⚠️ MES는 아직 …입니다 / PIMMES에서 [원소재 투입]을 눌러 주세요` 안내가 뜬다. 투입이 반영되면 안내가 사라진다. 자동 등록을 켠 설비에서는 `MES에 자동으로 투입하는 중` → `MES 투입 완료` 로 바뀐다
 - 조회: `select id, machine_code, heat_no, receipt_no, status, error_msg, input_time from mes_material_input order by id desc;`
 - PIMMES 키오스크 화면의 **소재로트**가 `heat_no` 로 바뀌면 정상
 
@@ -183,21 +144,38 @@ PIMMES 가 매일 보내는 투입현황(`raw_inventory`)·소재사용(`raw_use
 | 동시에 걸리는 코일 | 한 설비에 1개 | 지금 걸린 23대 모두 1개 |
 | 투입번호 | 투입마다 새 번호 1개. 연월일시 8자리 + 일련번호 3자리 | 투입 기록 4,392건에 겹친 번호 없음 |
 | 작업지시 | 항상 값이 있다 → 필수로 본다 | 4,392건 모두 |
+| 재고 목록 | 입고 기록의 입출 구분이 1이고 투입 기록이 없는 코일. **투입해도 입고 기록의 구분은 바뀌지 않는다** | 투입 기록이 있는 4,209개는 모두 구분 1, 구분 2·9인 159개는 투입 기록이 없음 |
+| [투입장착] 창의 값 | 8가지 모두 QR 대기 목록이나 서버 자료에 있다: 품목코드, 소재로트, 항번(`raw_material_receipt.mes_seq`), 입고번호, 중량, 소요량(`machine_status.unit_per_qty`), 라인코드(`machine_code`), 작업지시번호 | 2026-12-29 01호기 화면과 대조 |
 | 사용 기록 | 투입할 때가 아니라 **첫 타발 때** 생긴다. 투입 후 첫 타발까지 보통 8분 | 타발 0인 사용 기록 없음 |
 | QR 연동 대상 | 10월 이후 라벨이 있는 코일 투입 706건 중 649건(약 92%)이 입고번호까지 일치 | 나머지는 분할 코일, 송원테크(코일 번호가 모두 같음) |
 
 라벨이 없는 코일(PIMMES 에서 직접 입고 처리)은 QR 로 찍을 수 없으므로 지금처럼 키오스크에서 투입한다.
 
+### [투입장착] 버튼이 하는 일 (2026-12-30, `tools/MES연동확인.bat` 결과로 확인)
+- 키오스크 프로그램은 PIMMES 프로시저 **`P_IMTL_RAW_MAT_ISSUE`** 하나를 부른다. 인자: 사업장, 설비, 작업지시, 입고번호, 항번, 로트, 등록자 → 결과, 설명
+- 그 안에서 자재창고 재고(`IMTL_RAW_MATERIAL_STOCK_LOT`)의 그 코일로 불출 기록(`IMTL_RAW_MATERIAL_ISSUE`)을 만들고 재고에서 뺀다
+- 불출 기록이 생기면 PIMMES 의 트리거가 그 설비의 앞 코일을 사용완료로 바꾸고, 투입현황(`IMTL_RAW_SF_INVENTORY`)에 새 줄을 넣고, 설비 표(`ICOM_MACHINE`)의 걸린 코일을 바꾼다
+- 그래서 **아직 투입하지 않은 코일은 자재창고 재고에 줄이 있고, 투입한 코일은 없다** (위 표의 "재고 목록"을 PIMMES 안에서 보면 이렇다)
+- 투입현황의 등록자 칸에는 그 키오스크의 로그인 값이 남는다
+- 프로시저의 속은 보지 못했다 (확인 도구가 투입현황 표를 직접 쓰는 것만 모았다)
+
 ## 7. 켜는 순서
-1. **투입 때 바뀌는 표 확인**: `tools/MES연동확인.bat` 을 동기화 프로그램이 있는 PC에서 실행해 투입 표 구조·프로시저·최근 투입 흔적을 모은다 (읽기만, 비밀번호는 지워짐)
-2. **시험**: `DRY_RUN = True` 로 하루 돌려, 등록 대상으로 판단한 코일이 실제 PIMMES 투입과 같은지 본다
-3. **1개 설비**: `ONLY_MACHINES` 의 설비에서 코일 1개로 확인한다 (소재로트, 이전 코일 종료, 재고 차감, 첫 타발 후 사용량)
-4. **화면 안내 문구 변경**: 지금은 완료 화면이 `PIMMES에서 [원소재 투입]을 눌러 주세요` 라고 안내한다. 자동 등록을 켠 설비에서는 `MES에 자동 투입 중` → `MES 투입 완료` 로 바꾸고, 자동 등록이 안 된 때(`manual`·`error`)만 지금 안내를 보여 준다
-5. **전체 설비**로 넓힌다
+1. ~~투입 때 바뀌는 표 확인~~ — 2026-12-30 완료 (`tools/MES연동확인.bat`, 6장 끝)
+2. ~~서버 함수 반영~~ — 2026-12-30 완료. `sql/kiosk_input.sql` 을 그대로 넣었다. 설정(`mes_input_link_v1`)이 없으므로 현장은 그대로다
+3. ~~프로그램 실행~~ — 2026-12-30 12:08 완료. 그 PC 에서 실제 PIMMES 에 붙었고(오라클 클라이언트 방식), 투입 프로시저의 인자 9개(`P_ORG` `P_MACHINE` `P_WORK_ORDER` `P_RECEIPT_NO` `P_RECEIPT_SEQ` `P_HEAT_NO` `P_USERID` → `P_OUT` `P_MSG`)와 읽는 칸이 예상과 같았다 (`kiosk_input_log` 의 `hello`)
+4. **연습**: `mode` 를 `dry` 로 하루 돌린다. 넣지 않고, 넣는다면 넘길 값(작업지시·항번·로트·등록자)을 기록해 두었다가 **작업자가 키오스크에서 실제로 넣은 값과 견준다** (`dry` 기록의 `match`). 화면 조회에 걸린 시간도 본다
+   - 2026-12-30 12:32 시작. 첫 기록: 이미 키오스크에서 투입된 코일 → `synced`(넣을 필요 없음), 찍은 뒤 다른 코일이 투입된 설비 → `manual`(넣지 않음)
+5. **1개 설비**: `on` 과 설비 1개로 코일 1개를 확인한다 (소재로트, 이전 코일 종료, 재고 차감, 첫 타발 후 사용량). 완료 화면의 안내는 이 설정을 따라 저절로 바뀐다 (`material_qr.js` v17 이 배포돼 있어야 한다)
+6. **전체 설비**로 넓힌다 (`machines` 를 뺀다). 문제가 생기면 `off` 로 바꾸면 바로 지금 방식으로 돌아간다
 
-자동 등록을 켜면 QR 을 잘못 찍은 것도 PIMMES 에 바로 들어간다. 등록된 뒤에는 화면의 [장착 취소]로 PIMMES 가 되돌아가지 않으므로 키오스크 [원소재 투입]에서 바로잡는다.
+그 PC 가 켜져 있는 동안에만 자동으로 들어간다. 꺼져 있는 동안 찍은 코일은 완료 화면이 지금처럼 `[원소재 투입]을 눌러 주세요` 라고 안내한다.
+PIMMES 의 접속 비밀번호를 바꾸면 그 PC 의 동기화 프로그램 파일도 바뀌어야 하고, 바뀔 때까지 이 프로그램은 한 번만 접속해 보고 멈춘다.
 
-## 8. 남은 확인 (동기화 프로그램 담당)
-1. 투입 등록 방법: 표에 직접 넣는지, PIMMES 프로시저가 있는지 (7장 1번 결과로 확인). 직접 넣는다면 PIMMES 업체에 문제가 없는지 먼저 확인
-2. 투입번호 일련번호를 어디서 받는지
-3. 투입 때 재고·출고 표도 함께 바뀌는지
+자동 등록을 켜면 QR 을 잘못 찍은 것도 PIMMES 에 바로 들어간다. 등록된 뒤에는 화면의 [장착 취소]나 '잘못된 장착' 탈착으로 PIMMES 가 되돌아가지 않는다. 이때 화면이 `MES도 바꿔 주세요` 라고 알려 주므로 키오스크 [원소재 투입]에서 바로잡는다.
+
+## 8. 남은 확인
+1. ~~투입 등록 방법~~ — 프로시저가 있다 (6장 끝). 표에 직접 넣지 않고 키오스크 버튼과 같은 프로시저를 부른다. 버튼을 누르는 것과 같은 일이지만, **켜기 전에 PIMMES 업체에 알려 두는 것이 좋다**
+2. ~~투입번호 일련번호~~ — 프로시저가 만든다
+3. ~~투입 때 재고·출고 표도 함께 바뀌는지~~ — 프로시저와 트리거가 함께 바꾼다
+4. 프로시저가 성공했을 때 돌려주는 값과 스스로 확정하는지: 연습(`dry`)으로는 알 수 없다. 1개 설비를 켤 때 첫 코일에서 확인한다 (어느 쪽이든 프로그램은 "걸린 코일이 바뀌었는가"로 판단한다)
+5. 대기 목록 표는 앱의 공개 열쇠로 쓸 수 있다. 누군가 가짜 행을 넣으면 그 코일이 투입될 수 있다 (앱 전체가 같은 성질). 넣을 수 있는 것은 자재창고 재고에 실제로 있는 코일뿐이고, 작업지시가 있는 설비에만 들어간다
