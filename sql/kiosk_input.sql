@@ -107,7 +107,10 @@ begin
     r := mes_input_pick(mc, m);
     if r.id is not null then
       rows := rows || jsonb_build_object('id', r.id, 'mc', r.machine_code, 'receipt_no', r.receipt_no, 'heat_no', r.heat_no, 'kg', r.net_weight,
-        'at', extract(epoch from r.input_time), 'status', r.status, 'retry', r.retry_count);
+        'at', extract(epoch from r.input_time), 'made', extract(epoch from r.created_at), 'status', r.status, 'retry', r.retry_count,   -- made : 서버가 받은 시각 (휴대폰 시계와 무관)
+        -- own : 이 설비에서 앞서 프로그램이 넣은 투입번호. 지금 MES 에 걸린 것이 프로그램이 넣은 앞 코일인지 가리는 데 쓴다
+        'own', (select coalesce(jsonb_agg(x.mes_result), '[]'::jsonb) from (select mes_result from mes_material_input
+                 where machine_code = r.machine_code and id < r.id and status = 'synced' and mes_result is not null and mes_result <> '기존 투입' order by id desc limit 5) x));
     end if;
   end loop;
   return o || jsonb_build_object('rows', rows);
@@ -134,11 +137,16 @@ begin
     'dup', exists (select 1 from raw_receipt x where x.heat_no = r.heat_no and split_part(x.receipt_no, '|', 1) <> r.receipt_no)));
 end $fn$;
 
-/* 처리 상태 저장. processing 은 대기(pending)인 것만 잡는다 → 그 사이 취소됐으면 false */
+/* 처리 상태 저장. processing 은 대기(pending)인 것만 잡는다 → 그 사이 취소됐으면 false
+   wait 는 상태와 횟수를 그대로 두고 기다리는 까닭만 남긴다 (완료 화면이 '아직 넣지 못했습니다 + 까닭'으로 보여 준다) */
 create or replace function public.kiosk_result(p_machine text, p_id bigint, p_status text, p_msg text default null) returns boolean
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $fn$
 declare n int;
 begin
+  if p_status = 'wait' then
+    update mes_material_input set error_msg = left(p_msg, 300) where id = p_id and machine_code = p_machine and status = 'pending' and error_msg is distinct from left(p_msg, 300);
+    return exists (select 1 from mes_material_input where id = p_id and machine_code = p_machine and status = 'pending');
+  end if;
   update mes_material_input set status = p_status,
       error_msg   = case when p_status in ('pending', 'manual', 'error') then left(p_msg, 300) end,
       mes_result  = case when p_status = 'synced' then left(p_msg, 300) else mes_result end,

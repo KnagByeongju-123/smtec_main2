@@ -10,6 +10,7 @@
 > - 그 PC 가 꺼져 있는 동안에는 투입이 밀린다. 저녁·야간 작업까지 자동으로 하려면 켜 두는 시간을 정해야 한다
 > - 완료 화면은 **프로그램이 살아 있을 때만** 자동으로 안내한다. 사무실 PC 프로그램은 `kiosk_helper` 에 `machine_code='*'` 한 줄로 살아 있음을 남기고, `material_qr.js`(v17)가 그 줄을 본다. 프로그램이 꺼지면 90초 안에 `[원소재 투입]을 눌러 주세요` 안내로 돌아간다
 > - 서버 쪽(`sql/kiosk_input.sql` 의 `mes_agent_poll` 등)은 만들어 시험까지 했고 **실제 서버에는 아직 반영하지 않았다.** 프로그램을 켜기 전에 반영한다
+> - 프로그램의 흐름 부분은 `tools/mes_input_agent/` 에 있다 (가짜 PIMMES 로 시험). **PIMMES 에 실제로 읽고 쓰는 부분과 설치 파일은 아직 없다**
 
 ## 1. 목적
 현장에서 **휴대폰·키오스크로 코일 QR을 찍어 장착**하면, PIMMES 키오스크의 **[원소재 투입] → [투입장착]**을 따로 누르지 않아도 PIMMES에 투입이 등록되게 한다.
@@ -75,7 +76,8 @@
 한 대의 PC에서만 실행한다 (서버가 설치 번호로 확인해 두 번째 것은 쉬게 한다). **5초마다** 아래를 되풀이한다 (완료 화면을 보고 있는 동안 결과가 나와야 한다).
 대기 목록을 직접 읽고 고치지 않고 **서버 함수만 부른다** (`sql/kiosk_input.sql`).
 
-1. `rpc/mes_agent_poll(p_inst, p_ver, p_ready, p_state)` 를 부른다 → `{mode, every, rows:[{id, mc, receipt_no, heat_no, kg, at, status, retry}]}`
+1. `rpc/mes_agent_poll(p_inst, p_ver, p_ready, p_state)` 를 부른다 → `{mode, every, now, rows:[{id, mc, receipt_no, heat_no, kg, at, made, status, retry, own}]}`
+   - `made` 는 서버가 받은 시각(휴대폰 시계와 무관), `own` 은 그 설비에서 앞서 프로그램이 넣은 투입번호
    - 이 호출이 **살아 있음 신호**다. `p_ready` 는 지금 PIMMES 에 접속돼 있는지, `p_inst` 는 그 PC 에 한 번 만들어 둔 설치 번호
    - 서버가 켜진 설비마다 **마지막에 찍은 1건만** 골라 준다. 아래 표의 2·3·5번과 규격 불일치는 서버가 걸러 `manual` 로 바꾼다
    - `status` 가 `processing` 인 행은 처리하다 프로그램이 꺼진 것이다. 처음부터 다시 판단하므로 두 번 등록되지 않는다
@@ -113,56 +115,11 @@
 | 7 | PIMMES 에 그 설비의 작업지시가 없음 | `pending` 그대로 | 투입 기록에는 작업지시가 항상 있다. 작업지시가 잡히면 그때 넣는다 |
 
 - 로트번호(`heat_no`)만으로 같은 코일인지 판단하지 않는다. 입고마다 같은 번호를 다시 쓰는 업체가 있어 **`receipt_no` 로 비교**한다
-- 4번은 PIMMES 서버 시계(`SYSDATE`)와 실제 시각의 차이를 보정해서 비교한다
+- 4번은 PIMMES 서버 시계(`SYSDATE`)와 서버 시각(`now`)의 차이를 보정하고, 찍은 시각은 서버가 받은 시각(`made`)으로 비교한다. **프로그램이 앞서 찍은 코일을 넣은 것은 '다른 코일 투입'으로 보지 않는다** (투입 기록의 표시 또는 `own` 의 투입번호로 가린다). 앞뒤가 10초 안이면 가리지 않고 `manual`
+- 작업지시를 기다리는 동안에는 `kiosk_result(…, 'wait', 까닭)` 으로 까닭만 남긴다 (상태와 횟수는 그대로)
 
-### 참고 코드 (Python)
-`rpc(이름, 값)` 은 서버 함수를 부르는 함수, `pimmes_…` 다섯 개는 새로 만들 함수다. PIMMES 에 접속되지 않으면 예외를 낸다.
-```python
-MAX_RETRY = 3
-
-def decide(r):
-    """등록해도 되면 None, 아니면 (상태, 사유). 'pending' 은 다음 번에 다시 확인. 2·3·5번은 서버가 이미 걸렀다"""
-    mc = r["mc"]
-    if pimmes_current_receipt(mc) == r["receipt_no"]:
-        return "synced", "기존 투입"
-    on = pimmes_last_input_time(mc)
-    if on and on > r["at"]:
-        return "manual", "찍은 뒤에 PIMMES 에서 다른 코일을 투입함"
-    if not pimmes_coil_available(r["receipt_no"], r["heat_no"]):
-        return "manual", "PIMMES 에서 이미 종료·분할됐거나 다른 설비에 걸린 코일"
-    if not pimmes_current_wo(mc):
-        return "pending", None                      # 작업지시가 잡히면 그때 넣는다
-    return None
-
-def cycle(inst, ready):
-    p = rpc("mes_agent_poll", {"p_inst": inst, "p_ver": VER, "p_ready": ready, "p_state": STATE})
-    if p.get("other") or p["mode"] not in ("dry", "on"):
-        return
-    for r in p.get("rows") or []:
-        done = lambda st, msg=None: rpc("kiosk_result", {"p_machine": r["mc"], "p_id": r["id"], "p_status": st, "p_msg": msg})
-        try:
-            skip = decide(r)
-        except Exception:                           # PIMMES 가 멈춤 → 대기로 두고 살아나면 넣는다
-            return
-        if p["mode"] == "dry":                      # 연습: PIMMES 에 넣지 않고 기록만
-            rpc("kiosk_report", {"p_machine": r["mc"], "p_ver": VER, "p_kind": "dry", "p_input": r["id"], "p_data": {"would": skip or "투입"}})
-            continue
-        if skip:
-            if skip[0] != "pending":
-                done(*skip)
-            continue
-        if r["status"] == "pending" and not done("processing"):
-            continue                                # 그 사이 취소됨
-        try:
-            key = pimmes_material_input(r)          # 이전 코일 종료 + 새 코일 투입 (한 트랜잭션)
-        except Exception as e:                      # 모두 되돌려진 상태
-            done("error" if r["retry"] + 1 >= MAX_RETRY else "pending", short(e))
-            continue
-        if pimmes_current_receipt(r["mc"]) == r["receipt_no"]:
-            done("synced", str(key))
-        else:
-            done("error", f"등록했지만 설비에 걸린 코일이 바뀌지 않음 (투입번호 {key})")
-```
+### 프로그램
+흐름은 `tools/mes_input_agent/core.py` 의 `decide()`·`Agent.step()` 에 있다. PIMMES 를 읽고 쓰는 다섯 가지(`current`·`last_input`·`coil`·`work_order`·`put`)는 7장 1번 결과를 보고 만든다.
 
 ## 4. 입고번호 찾는 규칙 (화면 쪽, 참고)
 - 코일 라벨 QR = `material_attach.html?cert=<inspection_certs.id>&c=<코일순번>`

@@ -1,0 +1,10 @@
+do $$ begin create role anon; exception when others then null; end $$; do $$ begin create role authenticated; exception when others then null; end $$; do $$ begin create role service_role; exception when others then null; end $$;
+drop schema public cascade; create schema public; grant usage on schema public to anon, authenticated, service_role;
+create table machine_status(id bigint generated always as identity, machine_code varchar, machine_name varchar, current_wo varchar, lot_no varchar, is_virtual boolean, updated_at timestamptz);
+insert into machine_status(machine_code,machine_name,is_virtual) values ('007','01_200',null),('017','35_250',false),('V01','가상',true);
+create table kv_store(key text primary key, value jsonb, updated_at timestamptz default now());
+create table material_attachment(id bigint primary key, status varchar, spec_check jsonb);
+create table raw_receipt(receipt_no text primary key, heat_no text);
+create table mes_material_input(id bigint generated always as identity primary key, created_at timestamptz not null default now(), updated_at timestamptz not null default now(), attachment_id bigint, cert_id bigint, coil_seq integer, source text, machine_code text not null, machine_name text, attach_machine text, work_order_no text, item_code text, raw_item_code text, heat_no text, receipt_no text, net_weight numeric, input_time timestamptz not null, worker text, status text not null default 'pending' check (status in ('pending','processing','synced','error','manual','cancelled')), mes_result text, error_msg text, synced_at timestamptz, retry_count integer not null default 0);
+create or replace function public.mes_material_input_touch() returns trigger language plpgsql as $$ begin new.updated_at := clock_timestamp(); return new; end $$;
+create trigger mes_material_input_touch before update on public.mes_material_input for each row execute function public.mes_material_input_touch();
