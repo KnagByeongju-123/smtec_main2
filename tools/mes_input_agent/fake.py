@@ -22,7 +22,7 @@ class FakePimmes:
         self._chk('current'); x = [i for i in self.inp if i['mc'] == mc and i['off'] is None]; return dict(x[-1]) if x else None
     def last_input(self, mc):
         self._chk('last'); x = [i for i in self.inp if i['mc'] == mc]; return dict(max(x, key=lambda i: i['on'])) if x else None
-    def coil(self, no):
+    def coil(self, no, heat=None):
         self._chk('coil'); c = self.rc.get(no)
         if not c: return None
         used = [i for i in self.inp if i['receipt_no'] == no]

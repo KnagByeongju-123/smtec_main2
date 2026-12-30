@@ -16,6 +16,7 @@ class H(http.server.BaseHTTPRequestHandler):
         with lk: open(DIR+'/calls.txt','a').write(f"{time.time():.2f} {fn} {'(끊김) ' if m else ''}{json.dumps({k:v for k,v in b.items() if k!='p_imgs'},ensure_ascii=False)[:3000]}\n")
         if m=='down': self.close_connection=True; self.connection.close(); return
         if m=='500': return self.out(500,'{"message":"x"}')
+        if m=='404': return self.out(404,'{"code":"PGRST202","message":"Could not find the function"}')
         if m.startswith('no ') and fn==m[3:]: self.close_connection=True; self.connection.close(); return
         if self.headers.get('apikey','')[:3]!='eyJ': return self.out(401,'{}')
         try:

@@ -3,6 +3,7 @@ import subprocess, sys, json, time, os, threading, socket, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE); sys.path.insert(0, os.path.dirname(HERE)); sys.path.insert(0, os.environ.get('MIA_CORE', os.path.dirname(HERE)))
 from _env import psql, SQL
 import core; from core import Agent, Sb, Down, Unknown, Refuse; from fake import FakePimmes
+core.HOLD_S = 0      # 등록 도중 끊긴 뒤의 보류 시간 (hold 시나리오에서만 켠다)
 DB = os.environ.get('MIA_DB', 'postgres'); PORT = int(os.environ.get('MIA_PORT', '5611')); DIR = tempfile.mkdtemp(prefix='mia_')
 def q(sql):
     p = psql(DB, sql)
@@ -142,9 +143,9 @@ def machines():
 def many():
     reset(); a, pm = mk(); i = row(1); j = row(2, m='017', no='261223000940', lot='X-1'); pm.fail = [Exception('ORA-00001')]; a.step(); ok('한 설비가 실패해도 다른 설비는 들어감', stat(i).startswith('pending|MES 등록 실패') and stat(j).startswith('synced'), stat(i) + ' / ' + stat(j))
     reset(); a, pm = mk(); i = row(1); j = row(2, m='017', no='261223000940', lot='X-1'); f = pm.coil
-    def coil(no):
+    def coil(no, heat=None):
         if no == '261223000933': raise RuntimeError('뜻밖의 오류')
-        return f(no)
+        return f(no, heat)
     pm.coil = coil; a.step(); ok('한 설비에서 뜻밖의 오류가 나도 다른 설비는 들어감', stat(i) == 'pending|||0' and stat(j).startswith('synced'), stat(i) + ' / ' + stat(j))
 @sc
 def two():
@@ -182,6 +183,75 @@ def runloop():
 def scrubbing():
     s = core.scrub('DPY-6005: cannot connect to database (CONNECTION_ID=x). host 192.0.2.12:1521 user=pim password=Secret1 pim/Secret1@192.0.2.12/XE key eyJhbGciOiJIUzI1NiJ9.abc.def')
     ok('기록에서 주소·계정·비밀번호·열쇠를 지움', all(x not in s for x in ('192.0.2', 'Secret1', 'eyJhbGci')) and 'DPY-6005' in s, s); ok('짧은 사유는 오류 번호만', core.short(Exception('ORA-12541: TNS:no listener at 203.0.113.5')) == 'MES 등록 실패 (ORA-12541)' and core.short(KeyError('a b')) == 'MES 등록 실패 (KeyError)')
+@sc
+def hello():
+    reset(); a, pm = mk(); pm.facts = {'args': ['P_ORG:NUMBER:IN'], 'server': '11.2.0.4.0'}; pm.bad = None; a.about = {'py': '3.13', 'drv': 'oracledb 4.0.2'}; a.step(); a.step(); a.step(); L = logs('hello') or ''
+    ok('처음 닿았을 때 확인한 것을 한 번만 남김', L.count('hello:*') == 1 and 'P_ORG:NUMBER:IN' in L and '"drv": "oracledb 4.0.2"' in L and '"ready": true' in L, L)
+    pm.facts = dict(pm.facts, missing=['ICOM_MACHINE.ATTRIBUTE01']); a.step(); ok('확인 결과가 바뀌면 다시 남김', (logs('hello') or '').count('hello:*') == 2, logs('hello'))
+    reset(); a, pm = mk(); a.step(); ok('확인한 것이 없으면 남기지 않음', not logs('hello'), logs('hello'))
+@sc
+def wrong():
+    reset(); a, pm = mk(); i = row(1); pm.facts = {'args': []}; pm.bad = 'MES 에 투입 프로시저가 없음'; pm.alive = lambda: False; a.step(); a.step()
+    ok('MES 구조가 다르면 넣지 않고 서버에 알림', stat(i) == 'pending|||0' and 'put' not in pm.calls and star('state') == 'wrong' and star() == 'f', stat(i) + star('state'))
+    L = logs('hello') or ''; ok('까닭을 한 번 남김', L.count('hello:*') == 1 and '투입 프로시저가 없음' in L and any('일하지 않음' in x for x in a.L), L)
+    reset(); a, pm = mk(); i = row(1); pm.facts = {}; pm.bad = 'MES 접속 계정이 거부됨 (비밀번호·잠김 확인 필요)'; pm.alive = lambda: False; a.step(); a.step()
+    ok('계정이 거부돼도 까닭을 서버에 남김 (확인한 것이 없어도)', star('state') == 'wrong' and (logs('hello') or '').count('계정이 거부됨') == 1 and stat(i) == 'pending|||0', logs('hello'))
+@sc
+def hide():
+    core.HIDE.clear(); core.HIDE.update(['PIMUSER', 'Zx9!pw', 'mesdb01', 'XE'])
+    try:
+        s = core.scrub('ORA-01017 for pimuser at MESDB01 svc XE pw Zx9!pw; index XE_IDX and PIMUSERS stay')
+        ok('이 PC 의 접속 값은 어떤 글에서도 지움 (다른 낱말 속의 같은 글자는 그대로)', all(x not in s for x in ('pimuser ', 'MESDB01', 'Zx9!pw')) and 'XE_IDX' in s and 'PIMUSERS' in s and 'ORA-01017' in s, s)
+        reset(); a, pm = mk(); i = row(1); pm.fail = [Refuse('MES 가 받지 않음 (user pimuser on mesdb01 failed)')]; a.step(); st = stat(i)
+        ok('대기 목록의 사유에도 접속 값이 남지 않음', st.startswith('manual|자동 투입 제외: MES 가 받지 않음') and 'pimuser' not in st.lower() and 'mesdb01' not in st.lower(), st)
+        L = logs() or ''; ok('자세한 기록에도 남지 않음', 'pimuser' not in L.lower() and 'mesdb01' not in L.lower() and '(가림)' in L, L[-300:]); ok('창에 보이는 글에도 남지 않음', not any('pimuser' in x.lower() for x in a.L), a.L)
+        core.HIDE.clear(); core.HIDE.update(['mes', 'PIMMES', 'Zx9!pw']); s = core.scrub('MES 에 이 입고번호가 없음 · PIMMES 응답 없음 · pw Zx9!pw')
+        ok('계정 이름이 안내 글의 낱말(MES)과 같아도 글이 깨지지 않음 (비밀번호는 지움)', s == 'MES 에 이 입고번호가 없음 · PIMMES 응답 없음 · pw (가림)', s)
+    finally: core.HIDE.clear()
+@sc
+def dry_peek():
+    reset(); mode({'mode':'dry'}); a, pm = mk(); i = row(1); n = [0]
+    def peek(mc, no, heat): n[0] += 1; return {'wo': pm.wo.get(mc), 'screen': [pm.wo.get(mc)], 'same': True, 'ms': [3, 250], 'by': 'ADMIN', 'seq': 1, 'kg': 444}
+    pm.peek = peek; a.step(); a.step(); L = logs('dry') or ''
+    ok('연습 : 넣기 직전에 볼 것(화면의 작업지시 · 걸린 시간)을 한 번 읽어 남김', n[0] == 1 and '"same": true' in L and '"ms": [3, 250]' in L and stat(i) == 'pending|||0' and len(pm.inp) == 0, L)
+    reset(); mode({'mode':'dry'}); a, pm = mk(); i = row(1); pm.peek = lambda *x: (_ for _ in ()).throw(Down('DPI-1067: call timeout of 20000 ms exceeded')); a.step()
+    ok('연습 : 미리 보기가 실패해도 죽지 않고 까닭을 남김', 'DPI-1067' in (logs('dry') or '') and stat(i) == 'pending|||0', logs('dry'))
+@sc
+def hold():
+    core.HOLD_S = 90
+    try:
+        reset(); a, pm = mk(); i = row(1); j = row(2, m='017', no='261223000940', lot='X-1'); pm.fail = ['lost-before']; a.step()
+        ok('등록 도중 끊김 → 처리 중으로 두고 그 설비를 보류', stat(i) == 'processing|||0' and a.hold.get('007', 0) > time.time() + 80, (stat(i), a.hold))
+        a.step(); a.step(); ok('보류 중에는 그 설비를 다시 건드리지 않음 (끊긴 호출과 겹쳐 두 번 들어가지 않게)', stat(i) == 'processing|||0' and pm.calls.count('put') == 2 and len(pm.inp) == 1, (stat(i), pm.calls.count('put')))
+        ok('다른 설비는 계속 들어감', stat(j).startswith('synced'), stat(j))
+        a.hold['007'] = time.time() - 1; a.step(); ok('보류가 끝나면 MES 를 다시 읽어 넣음', stat(i).startswith('synced||2612300') and len(pm.inp) == 2, stat(i))
+        reset(); a, pm = mk(); i = row(1); pm.fail = ['lost-after']; a.step(); a.hold['007'] = time.time() - 1; a.step()
+        ok('보류가 끝나고 보니 들어가 있었으면 완료만 (두 번 넣지 않음)', stat(i) == 'synced||%s|0' % pm.inp[0]['key'] and len(pm.inp) == 1 and pm.calls.count('put') == 1, stat(i))
+    finally: core.HOLD_S = 0
+@sc
+def conn_error():
+    reset(); a, pm = mk(); pm.facts = {}; pm.bad = None; pm.err = 'ORA-12541'; pm.down = True; a.step(); a.step(); L = logs('hello') or ''
+    ok('접속이 안 되면 오류 번호를 한 번 남김', L.count('hello:*') == 1 and '"err": "ORA-12541"' in L and '"ready": false' in L and star('state') == 'db', L)
+    pm.down = False; pm.err = None; pm.facts = {'args': ['x']}; a.step(); ok('붙으면 다시 한 번', (logs('hello') or '').count('hello:*') == 2 and star('state') == 'on', logs('hello'))
+@sc
+def not_installed():
+    reset(); a, pm = mk(); i = row(1); net('404'); g = a.step(); a.step()
+    ok('서버에 함수가 아직 없으면 기다림 (넣지 않음)', g == 20 and stat(i) == 'pending|||0' and len(pm.inp) == 0 and any('아직 없음' in x for x in a.L), a.L); net(''); a.step(); ok('생기면 스스로 시작', stat(i).startswith('synced'), stat(i))
+@sc
+def report_shape():
+    reset(); a, pm = mk(); r = {'mc': '007', 'id': None}
+    a.report('fail', r, {'e': 'DPY-6005: cannot connect (DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=192.0.2.7)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=XE))) user=pim password=Secret1', 'n': 2, 'deep': [{'x': 'pim/Secret1@192.0.2.7/XE'}], 'long': 'ㄱ' * 900})
+    L = logs('fail') or ''; ok('주소가 든 긴 오류도 기록이 깨지지 않고 남음', '"n": 2' in L and 'DPY-6005' in L and 'Secret1' not in L and '192.0.2' not in L and '(접속)' in L and L.count('ㄱ') == 600, L[:400])
+@sc
+def dry_compare():
+    for wo2, word in (('WO26B03P3425', '같음'), ('WO-CHANGED', '다름 wo')):
+        reset(); mode({'mode':'dry'}); a, pm = mk(); i = row(1)
+        pm.peek = lambda mc, no, heat: {'wo': 'WO26B03P3425', 'screen': ['WO26B03P3425'], 'same': True, 'ms': [1, 2], 'by': 'ADMIN', 'seq': 1, 'heat': 'SB49516-3', 'kg': 444}
+        a.step(); x = pm.add('007', '261223000933', wo=wo2); f = pm.current
+        pm.current = lambda mc: dict(f(mc) or {}, seq=1, heat_no='SB49516-3', by='ADMIN')      # 작업자가 키오스크에서 넣었다
+        a.step(); a.step(); L = logs('dry') or ''
+        ok(f'연습 : 넘기려던 값과 키오스크가 실제로 넣은 값을 견줌 ({word})', L.count('dry:') == 2 and ('"match": true' if word == '같음' else '"match": false') in L and '"wo": ["WO26B03P3425", "%s"]' % wo2 in L and any(word in z for z in a.L), (L, a.L))
+        ok('연습 : 대기 목록은 그대로', stat(i) == 'pending|||0', stat(i))
 
 only = sys.argv[1:]; t0 = time.time()
 try:
