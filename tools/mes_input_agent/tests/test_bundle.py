@@ -82,7 +82,7 @@ def sc(f): T[f.__name__] = f; return f
 def off():
     reset(None); d = pc('off'); i = row(1); c = run(d); o = outp(d)
     ok('꺼져 있으면 넣지 않고 기다림', c == 0 and stat(i) == 'pending|||0' and P.inv('025')[-1][1] == 'A1', (c, stat(i), o[-400:]))
-    ok('창에 상태를 보여 줌', 'MES 접속: 됨' in o and '자동 투입: 꺼짐' in o and 'MES 자동 투입 v' in o, o[-600:])
+    ok('창에 상태를 보여 줌', '서버 연결: 됨' in o and 'MES 접속: 됨' in o and '자동 투입: 꺼짐' in o and 'MES 자동 투입 v' in o, o[-600:])
     ok('서버에 살아 있음 표시', star('state') in ('off', 'bye') and star('ver') == M.core.VER)
     h = logs('hello'); ok('확인 내용을 한 번 남김 (프로시저 인자 · 파이썬 · 드라이버)', h and h.count('hello:*') == 1 and 'P_ORG:NUMBER:IN' in h and '"drv"' in h and '"bad": null' in h, h)
     ok('서버 기록 · 창 · 기록 파일에 접속 정보가 없음', clean(h) and clean(o) and clean(logf(d)), (h, o[-300:]))
@@ -222,7 +222,7 @@ def bat_header():
     ref = open(os.path.join(os.path.dirname(AG), 'MES연동확인.bat'), 'rb').read().decode('utf-8').split('\r\n')
     same = [l.replace('MLC_', 'MIA_') for l in ref[5:13]]; ok('파이썬을 찾는 8줄은 확인 도구와 글자까지 같음', lines[5:13] == same and lines[4] == 'set "MIA_SELF=%~f0"', lines[5:13])
     run_ = [l for l in lines if l.startswith('"%PY%" -X utf8 -c "')]; code = run_[0][len('"%PY%" -X utf8 -c "'):-1] if run_ else ''
-    ok('실행 줄 : 따옴표 · 퍼센트가 안에 없고 소스의 BOOT 와 같음', len(run_) == 1 and run_[0].endswith('"') and code == M.BOOT and '"' not in code and '%' not in code, run_)
+    ok('실행 줄 : 따옴표 · 퍼센트 · 꺾쇠 · 느낌표가 안에 없고 소스의 BOOT 와 같음', len(run_) == 1 and run_[0].endswith('"') and code == M.BOOT and not set('"%^!') & set(code), run_)
     i = lines.index(run_[0]); ok('새 판에게 넘기고 끝났을 때(값 3)는 기다리지 않고 창을 닫는다', lines[i + 1] == 'if "%ERRORLEVEL%"=="3" exit /b 0' and 'pause' in lines[lines.index(':fin') + 2], lines[i + 1:i + 3])
     ok('파이썬 부분은 모듈 4개가 순서대로', re.findall(rb'(?m)^#==MOD (\w+)==#\r$', raw) == [b'core', b'login', b'pimmes', b'main'])
     ok('묶인 파일에 접속 정보가 없음 (공개 열쇠 1개뿐)', len(re.findall(rb'eyJ[\w-]{20,}\.[\w-]+\.[\w-]+', raw)) == 1 and b'"role":"anon"' in __import__('base64').urlsafe_b64decode(re.search(rb'eyJ[\w-]+\.([\w-]+)\.', raw).group(1) + b'==')

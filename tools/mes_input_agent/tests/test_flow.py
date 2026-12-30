@@ -252,6 +252,22 @@ def dry_compare():
         a.step(); a.step(); L = logs('dry') or ''
         ok(f'연습 : 넘기려던 값과 키오스크가 실제로 넣은 값을 견줌 ({word})', L.count('dry:') == 2 and ('"match": true' if word == '같음' else '"match": false') in L and '"wo": ["WO26B03P3425", "%s"]' % wo2 in L and any(word in z for z in a.L), (L, a.L))
         ok('연습 : 대기 목록은 그대로', stat(i) == 'pending|||0', stat(i))
+@sc
+def net_flag():
+    reset(); a, pm = mk(); ok('서버 연결 : 처음에는 모름', a.net is None); a.step(); ok('서버 연결 : 닿으면 표시', a.net is True)
+    net('down'); a.step(); x = a.net; net('404'); a.step(); y = a.net; net('500'); a.step(); ok('서버 연결 : 응답 없음 · 함수 없음 · 서버 오류는 안 닿는 것으로', x is False and y is False and a.net is False, (x, y, a.net))
+    net(''); a.step(); ok('서버 연결 : 다시 닿으면 표시', a.net is True)
+@sc
+def compare_seq():
+    ok('연습 비교 : 항번은 숫자로 견줌 (1 과 1.0)', core.same_value('seq', 1, 1.0) and core.same_value('seq', '1', 1) and not core.same_value('seq', 1, 2) and not core.same_value('seq', None, 1))
+    ok('연습 비교 : 로트 · 작업지시 · 등록자는 글자 그대로', not core.same_value('heat', '00123', '123') and core.same_value('wo', 'A', 'A') and not core.same_value('by', '1', '1.0'))
+    for seq2, word in ((1.0, '같음'), (2, '다름 seq')):
+        reset(); mode({'mode':'dry'}); a, pm = mk(); i = row(1)
+        pm.peek = lambda mc, no, heat: {'wo': 'WO26B03P3425', 'screen': ['WO26B03P3425'], 'same': True, 'ms': [1, 2], 'by': 'ADMIN', 'seq': 1, 'heat': 'SB49516-3', 'kg': 444}
+        a.step(); pm.add('007', '261223000933', wo='WO26B03P3425'); f = pm.current
+        pm.current = lambda mc: dict(f(mc) or {}, seq=seq2, heat_no='SB49516-3', by='ADMIN')
+        a.step(); a.step(); L = logs('dry') or ''
+        ok(f'연습 비교 : 항번 1 과 {seq2} → {word}', ('"match": true' if word == '같음' else '"match": false') in L and any(word in z for z in a.L), (L[-300:], a.L))
 
 only = sys.argv[1:]; t0 = time.time()
 try:

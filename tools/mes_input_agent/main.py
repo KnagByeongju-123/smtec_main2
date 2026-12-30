@@ -11,9 +11,10 @@ from pimmes import Pimmes
 
 URL = 'https://omngtyewdaqpphnzeate.supabase.co'
 KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9tbmd0eWV3ZGFxcHBobnplYXRlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ4ODk4ODksImV4cCI6MjA5MDQ2NTg4OX0.Zxur3t02JHtOcXforCMSwO3i2mMaf5sViE0tXXUC0-s'   # 앱 화면에도 들어 있는 공개 열쇠 (서버 함수 호출용)
-# 한 파일(tools/MES자동투입.bat)로 묶였을 때 그 파일을 실행하는 한 줄. build.py 가 배치 머리에 그대로 넣는다 (큰따옴표·퍼센트 없이 적는다)
-BOOT = ("import os,re,sys,types;s=open(os.environ['MIA_SELF'],encoding='utf-8').read();p=re.split(r'(?m)^#==MOD (\\w+)==#\\n',s)[1:];m=dict(zip(p[0::2],p[1::2]));"
-        "[(sys.modules.__setitem__(n,types.ModuleType(n)),exec(compile(m[n],n+'.py','exec'),sys.modules[n].__dict__)) for n in m if n!='main'];"
+# 한 파일(tools/MES자동투입.bat)로 묶였을 때 그 파일을 실행하는 한 줄. build.py 가 배치 머리에 그대로 넣는다
+#  (큰따옴표·퍼센트·꺾쇠(^)·느낌표 없이 적는다 : 명령 창(cmd)의 설정에 따라 달리 읽힐 수 있는 글자들)
+BOOT = ("import os,re,sys,types;s=open(os.environ['MIA_SELF'],encoding='utf-8').read();p=re.split(r'\\n#==MOD (\\w+)==#\\n',s)[1:];m=dict(zip(p[0::2],p[1::2]));"
+        "[(sys.modules.__setitem__(n,types.ModuleType(n)),exec(compile(m[n],n+'.py','exec'),sys.modules[n].__dict__)) for n in m if n not in ['main']];"
         "exec(compile(m['main'],'main.py','exec'),{'__name__':'__main__'})")
 NAME = 'MES자동투입'
 WIN = os.name == 'nt'
@@ -171,6 +172,8 @@ def ask_yes(wait=90):
             return input().strip().lower() in ('', 'y', 'yes', 'ㅛ', '예')
         except (EOFError, KeyboardInterrupt):
             return None
+    while msvcrt.kbhit():                      # 묻기 전에 눌러 둔 키는 버린다 (찾는 동안 누른 Enter 가 '예'가 되지 않게)
+        msvcrt.getwch()
     end = time.time() + wait
     while time.time() < end:
         if msvcrt.kbhit():
@@ -365,6 +368,22 @@ def on_close(fn):
         return None
 
 
+def no_select():
+    """창 안을 마우스로 누르면(글자 선택 상태) 화면에 쓰는 순간 프로그램이 멈춘다 → 이 창에서는 그 기능을 끈다"""
+    if not WIN:
+        return
+    try:
+        import ctypes
+        k = ctypes.WinDLL('kernel32')            # 따로 연다 (아래에서 돌려받는 값의 모양을 바꾸는 것이 다른 곳에 번지지 않게)
+        k.GetStdHandle.restype = ctypes.c_void_p
+        h = k.GetStdHandle(ctypes.c_ulong(-10 & 0xFFFFFFFF))          # 입력 쪽 손잡이
+        m = ctypes.c_ulong()
+        if h and k.GetConsoleMode(ctypes.c_void_p(h), ctypes.byref(m)):
+            k.SetConsoleMode(ctypes.c_void_p(h), ctypes.c_ulong((m.value & ~0x0040) | 0x0080))   # 빠른 편집 끔
+    except Exception:
+        pass
+
+
 def main():
     if WIN:
         try:
@@ -372,6 +391,7 @@ def main():
             ctypes.windll.kernel32.SetConsoleTitleW('MES 자동 투입 - 닫지 마세요')
         except Exception:
             pass
+        no_select()
     say()
     say('  MES 자동 투입 v%s   (QR 로 찍은 코일을 MES 에 자동으로 투입합니다)' % core.VER)
     say('  이 창을 닫으면 자동 투입이 멈춥니다. 닫지 말고 최소화해 두세요.')
@@ -431,9 +451,10 @@ def main():
                     os.remove(os.path.join(HOME, 'found.txt'))
                 except OSError:
                     pass
-            now = {'MES 접속': '거부됨 — ' + str(pm.bad) + ' · 고친 뒤 이 프로그램을 다시 실행해 주세요' if pm.denied else '구조가 달라 멈춤 — ' + str(pm.bad) if pm.bad
+            now = {'서버 연결': '됨' if agent.net else '안 됨 (계속 다시 해 봅니다)',
+                   'MES 접속': '거부됨 — ' + str(pm.bad) + ' · 고친 뒤 이 프로그램을 다시 실행해 주세요' if pm.denied else '구조가 달라 멈춤 — ' + str(pm.bad) if pm.bad
                    else '됨' if agent.ready else '안 됨 (계속 다시 해 봅니다)' + (' · ' + str(pm.err) if pm.err else ''),
-                   '자동 투입': MODE_KO.get(agent.mode, agent.mode)}
+                   '자동 투입': MODE_KO.get(agent.mode, agent.mode) if agent.net else '서버에 닿지 않아 쉬는 중'}
             for k, v in now.items():
                 if seen.get(k) != v:
                     seen[k] = v

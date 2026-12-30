@@ -78,6 +78,16 @@ def short(e):
     return 'MES 등록 실패 (' + (m.group(0) if m else type(e).__name__) + ')'
 
 
+def same_value(k, a, b):
+    """연습 비교용. 항번은 숫자로 견준다 (같은 1 이 표에 따라 1 과 1.0 으로 읽힐 수 있다)"""
+    if k == 'seq':
+        try:
+            return float(a) == float(b)
+        except (TypeError, ValueError):
+            pass
+    return str(a) == str(b)
+
+
 def decide(pm, r, skew):
     """이 행을 PIMMES 에 넣어도 되는가 → None(넣는다) 또는 (상태, 사유).   skew = PIMMES 시계 − 서버 시계(초)
        같은 설비의 뒤 코일 · 탈착 · 규격 불일치 · 3일 지남은 서버(mes_input_pick)가 이미 걸렀다"""
@@ -109,6 +119,7 @@ class Agent:
         self.sb, self.pm, self.inst = sb, pm, inst
         self.log = log or (lambda *a: None)
         self.mode, self.every, self.ready, self.told = 'off', EVERY_DEF, False, {}
+        self.net = None                       # 서버(대기 목록)에 닿는가. 창에 보여 준다
         self.about, self.said = {}, None      # about : 시작할 때 한 번 남길 환경 (파이썬·드라이버 판 등. 접속 정보는 넣지 않는다)
         self.hold = {}                        # 설비 → 이 시각까지는 건드리지 않는다 (HOLD_S)
         self.plan = {}                        # 연습 : 대기 번호 → 넣었다면 넘겼을 값. 작업자가 키오스크에서 실제로 넣은 값과 견준다
@@ -156,13 +167,17 @@ class Agent:
         try:
             p = self.poll()
         except urllib.error.HTTPError as e:
+            self.net = False
             self.note('서버에 자동 투입 기능이 아직 없음 (생기면 스스로 시작합니다)' if e.code == 404 else '서버 응답 없음: HTTP %s' % e.code)
             return EVERY_OFF
         except Exception as e:
+            self.net = False
             self.note('서버 응답 없음', e)
             return EVERY_OFF
         if not isinstance(p, dict):
+            self.net = False
             return EVERY_OFF
+        self.net = True
         self.hello()
         if p.get('other'):                                    # 다른 PC(또는 다른 창)에서 이미 돌고 있다
             if self.mode != 'other':
@@ -204,8 +219,9 @@ class Agent:
         try:
             cur = self.pm.current(mc) or {}
             chk = {k: [plan.get(a), cur.get(b)] for k, a, b in (('wo', 'wo', 'wo'), ('seq', 'seq', 'seq'), ('heat', 'heat', 'heat_no'), ('by', 'by', 'by'))}
-            same = all(str(a) == str(b) for a, b in chk.values())
-            self.note('연습 %s 키오스크가 넣은 값과 비교 → %s' % (mc, '같음' if same else '다름 ' + ', '.join(k for k, (a, b) in chk.items() if str(a) != str(b))))
+            diff = [k for k, (a, b) in chk.items() if not same_value(k, a, b)]
+            same = not diff
+            self.note('연습 %s 키오스크가 넣은 값과 비교 → %s' % (mc, '같음' if same else '다름 ' + ', '.join(diff)))
             return {'check': chk, 'match': same}
         except Exception as e:
             return {'e': type(e).__name__ + ' ' + str(e)}
