@@ -4,9 +4,9 @@
 <script src="audit.js?v=7"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>금형 예방점검 도래 v1.9</title>
-<!-- 금형 예방점검(연마·키카펀치·부품교체·수리·세척·정기보전) 타발수 도래 — 마감수량 기준
-     타발수: view mold_shot_daily.shot_qty (현장 마감수량 → 투입 기록 → 일보 → MES 순, 카운터 고장 호기 47·48은 생산일보)
+<title>금형 예방점검 도래 v2.0</title>
+<!-- 금형 예방점검(연마·키카펀치·부품교체·수리·세척·정기보전) 타발수 도래 — 생산일보 기준
+     타발수: view mold_shot_ilbo.shot_qty (모든 금형 생산일보 양품+불량+시타 → 일보에 없는 날만 마감수량 → 투입 기록 → MES 순, sql/mold_shot_ilbo.sql)
      점검 이력: mold_pm_check (checked_at = KST 현지시각, 삭제는 del=true) · 주기: mold_pm_cycle · 금형 세척관리(kv mold_clean_v1) 세척 이력도 세척 점검으로 읽는다
      작업 초안(v1.8): daily_downtime 의 부품연마·금형수리·부품래핑·금형점검 정지 → 사람이 작업자·한 작업·내용을 넣어야 등록 (자동 완료 없음)
        등록분은 memo 끝 [MES정지 일자|설비|시작…], 상태 점검·해당 없음은 kv mold_pm_draft_v1 에 남긴다
@@ -98,7 +98,7 @@ td.c{text-align:center}td.r{text-align:right;font-variant-numeric:tabular-nums}
 #tbl .btn,#tbl2 .btn{font-size:15px;min-height:42px;padding:6px 14px;border-radius:8px}.m1 td:nth-child(13) .btn:first-child{flex:1}
 .m2 td:nth-child(1),.m2 td:nth-child(4){grid-row:1;grid-column:span 3!important}.m2 td:nth-child(4){text-align:right!important;font-size:16px;font-weight:800;color:#312e81}
 .m2 td:nth-child(2){grid-row:2;grid-column:1/-1!important;font-size:16px}.m2 td:nth-child(3){grid-row:3;grid-column:1/-1!important}
-.m2 td:nth-child(5)::before{content:'주기'}.m2 td:nth-child(6)::before{content:'MES 점검타발수'}.m2 td:nth-child(7)::before{content:'마감수량 기준'}.m2 td:nth-child(8)::before{content:'주기 대비'}.m2 td:nth-child(9)::before{content:'점검자'}.m2 td:nth-child(11)::before{content:'등록'}
+.m2 td:nth-child(5)::before{content:'주기'}.m2 td:nth-child(6)::before{content:'MES 점검타발수'}.m2 td:nth-child(7)::before{content:'일보 기준'}.m2 td:nth-child(8)::before{content:'주기 대비'}.m2 td:nth-child(9)::before{content:'점검자'}.m2 td:nth-child(11)::before{content:'등록'}
 .m2 td:nth-child(10)::before{content:'내용'}.m2 td:nth-child(10){order:1;grid-column:1/-1!important}.m2 td:nth-child(12){order:2;grid-column:1/-1!important}.m2 td:nth-child(10):empty{display:none}
 .m3 td:nth-child(1),.m3 td:nth-child(2),.m3 td:nth-child(5){grid-column:1/-1!important}.m3 td:nth-child(1){font-size:16px}.m3 td:nth-child(3),.m3 td:nth-child(4){grid-column:span 3!important}
 .m3 td:nth-child(3)::before{content:'최근 30일 타발수'}.m3 td:nth-child(4)::before{content:'최근 생산'}
@@ -109,7 +109,7 @@ td.c{text-align:center}td.r{text-align:right;font-variant-numeric:tabular-nums}
 </head>
 <body>
 <div class="hdr">
-  <div><h1>🔧 금형 예방점검 도래</h1><div class="sub">연마 · 키카펀치 · 부품교체 · 수리 · 세척 · 정기보전 — 마감수량 기준 타발수로 도래 판정 (80% 임박 · 100% 도래)</div></div>
+  <div><h1>🔧 금형 예방점검 도래</h1><div class="sub">연마 · 키카펀치 · 부품교체 · 수리 · 세척 · 정기보전 — 생산일보 기준 타발수로 도래 판정 (80% 임박 · 100% 도래)</div></div>
   <div class="me">작업자 <input id="me" placeholder="이름" onchange="lsSet(this.value.trim())"></div>
 </div>
 <div class="tabs"><button id="tb1" class="on" onclick="tab(1)">도래 현황</button><button id="tb2" onclick="tab(2)">점검 이력</button><button id="tb3" onclick="tab(3)">작업 초안</button></div>
@@ -131,14 +131,15 @@ td.c{text-align:center}td.r{text-align:right;font-variant-numeric:tabular-nums}
 <div id="noc"><div class="sec">❗ 주기 미등록 금형 <span style="font-weight:400;font-size:12px;color:#64748b">최근 30일 생산했지만 연마·키카펀치 주기가 없어 도래를 판정하지 못하는 금형</span></div>
 <div class="wrap"><table id="tbl2" class="m3" style="min-width:760px"></table></div></div>
 <div class="note">
-  · <b>타발수</b>: 현장 마감수량 기준. 마감 없는 날은 원재료 투입 기록 등으로 대체하고, 카운터가 고장 난 47·48호기는 생산일보(양품+불량+시타)로 계산합니다. 오늘 생산분은 마감 전까지 MES 값입니다.<br>
+  · <b>타발수</b>: 모든 금형을 생산일보(양품+불량+시타) 기준으로 셉니다. 일보에 수량이 없는 날만 현장 마감수량 → 원재료 투입 기록 → MES 순으로 채우고, 오늘 생산분은 일보가 올라오기 전까지 마감수량이나 MES 값입니다. MES 값이 두 배로 중복된 날은 투입 기록으로 바로잡습니다.<br>
+  · <b>일보에 금형이 없는 날</b>: 같은 품번을 생산한 금형으로 셉니다. 금형을 알 수 없는 품번의 생산분은 빠집니다.<br>
   · <b>점검 당일</b>: 근무시간(08:30~18:00) 중 점검 시각 이후 비율만큼만 다음 주기로 셉니다. 하루 단위 자료라 약간의 오차가 있습니다.<br>
   · <b>표시 대상</b>: 최근 90일 안에 생산했거나 설비에 장착된 금형입니다. 나머지는 「미생산 금형 포함」을 체크하면 나옵니다.<br>
   · <b>점검 이력</b>: MES에 등록한 이력은 「MES 이력·주기 가져오기」로 붙여넣으면 반영됩니다. 금형 세척관리에 등록한 세척도 함께 반영됩니다. 이미 있는 이력은 중복 등록되지 않습니다. 여기서 등록한 점검은 MES로 넘어가지 않습니다.<br>
   · <b>수리이력 연결</b>: 생산현황의 금형수리 이력등록에서 「예방점검 해당」을 선택한 작업은 점검 이력에 자동으로 들어옵니다 (등록 칸에 「수리이력」 표시).<br>
   · <b>작업 초안</b>: 최근 7일 MES 정지 기록(부품연마·금형수리·부품래핑·금형점검)으로 등록 초안을 만듭니다. 작업자·한 작업·내용을 넣어 등록해야 점검 완료가 되고, 상태만 본 경우는 타발수가 그대로 유지됩니다.<br>
-  · <b>⚪ 점검 이력 없음</b>: 마지막 점검일을 몰라 생산실적 수집 시작일부터만 센 값입니다. 실제 타발수는 더 많을 수 있으니 최근 점검일을 등록하세요.<br>
-  · <b>MES 누적</b>: 마지막 점검이 생산실적 수집 시작 전이면 MES 누적타발수가 더 클 때 그 값을 씁니다.
+  · <b>⚪ 점검 이력 없음</b>: 마지막 점검일을 몰라 생산일보가 있는 올해 1월부터만 센 값입니다. 실제 타발수는 더 많을 수 있으니 최근 점검일을 등록하세요.<br>
+  · <b>MES 누적</b>: 마지막 점검이 MES 실적 수집 시작(8/20) 전이거나 없으면 MES 누적타발수가 더 클 때 그 값을 씁니다.
 </div>
 
 <div class="dlg" id="dChk"><div>
@@ -203,6 +204,7 @@ async function getAll(path){   // 서버는 한 번에 1,000줄까지 준다 —
 
 const TYPES=['연마','키카펀치','부품교체','수리','세척','정기보전'], PLAN=80, AVG_DAYS=30, ACT_DAYS=90, HMAX=500;
 const NUM='text-align:right';
+const MES_FROM='2026-08-20'; // MES 생산실적 수집 시작일: 마지막 점검이 이보다 앞이면 MES 누적타발수와도 비교한다
 function lsSet(v){try{localStorage.setItem('ls_user',v);}catch(e){}}
 function lsGet(){try{return localStorage.getItem('ls_user')||'';}catch(e){return '';}}
 async function api(method,path,body,prefer){
@@ -214,7 +216,7 @@ async function load(){
   st.textContent='조회중...';
   try{
     const [dp,ck,cy,ms,kc]=await Promise.all([
-      getAll('mold_shot_daily?select=ymd,machine_code,item_code,item_name,mold_code,shot_qty,src&order=ymd,machine_code,item_code,mold_code,shot_qty'),
+      getAll('mold_shot_ilbo?select=ymd,machine_code,item_code,item_name,mold_code,shot_qty,src&order=ymd,machine_code,item_code,mold_code,shot_qty'),
       getAll('mold_pm_check?select=*&del=eq.false&order=checked_at,id'),
       getAll('mold_pm_cycle?select=*&order=mold_code,typ'),
       getAll('machine_status?select=machine_code,machine_name,current_mold,machine_status&order=machine_code').catch(()=>[]),
@@ -258,15 +260,15 @@ function calc(){
   // 최근 30일 생산이 거의 없으면 예정일이 수십 년 뒤로 나오므로 1년을 넘으면 날짜 대신 '1년 이후'로 표시
   ROWS=CYC.map(c=>{
     const lc=lastOf(c.mold_code,c.typ),own=shots(c.mold_code,lc?lc.checked_at:'','');
-    // 마지막 점검이 생산실적 수집 시작 전이거나 없으면 MES 누적타발수와 비교해 큰 값을 쓴다
-    const early=!lc||lc.checked_at.slice(0,10)<DATA_START,mes=early&&c.mes_cum>own,since=mes?+c.mes_cum:own,pct=since/c.cycle*100,avg=sum30(c.mold_code)/AVG_DAYS,act=!!MNT[c.mold_code]||(info(c.mold_code).ymd||'')>=lim,remain=c.cycle-since,l=info(c.mold_code);
+    // 마지막 점검이 MES 생산실적 수집 시작 전이거나 없으면 MES 누적타발수와 비교해 큰 값을 쓴다
+    const early=!lc||lc.checked_at.slice(0,10)<DATA_START,mes=(!lc||lc.checked_at.slice(0,10)<MES_FROM)&&c.mes_cum>own,since=mes?+c.mes_cum:own,pct=since/c.cycle*100,avg=sum30(c.mold_code)/AVG_DAYS,act=!!MNT[c.mold_code]||(info(c.mold_code).ymd||'')>=lim,remain=c.cycle-since,l=info(c.mold_code);
     const from=lc?lc.checked_at.slice(0,10):DATA_START;
     return {mold:c.mold_code,typ:c.typ,cycle:c.cycle,act,lc,early,mes,since,pct,avg,remain,l,st:pct>=100?'over':pct>=PLAN?'plan':lc?'ok':'none',eta:remain<=0?'도래':avg>0?(remain/avg>365?'1년 이후':addDays(td,Math.ceil(remain/avg))):'',
-      rep:(BY[c.mold_code]||[]).some(r=>r.src==='일보'&&r.ymd>=from),mnt:MNT[c.mold_code]||''};
+      gap:own>0?(BY[c.mold_code]||[]).reduce((a,r)=>a+(!r.src.startsWith('일보')&&r.ymd>=from&&r.ymd<td?+r.shot_qty||0:0),0)/own:0,mnt:MNT[c.mold_code]||''};
   }).sort((a,b)=>b.pct-a.pct);
   HIST=CHK.map(c=>{const p=lastOf(c.mold_code,c.typ,c.checked_at);return Object.assign({},c,{l:info(c.mold_code),real:p&&p.checked_at.slice(0,10)>=DATA_START?shots(c.mold_code,p.checked_at,c.checked_at):null});}).sort((a,b)=>a.checked_at<b.checked_at?1:-1);
   const has=new Set(CYC.filter(c=>c.typ==='연마'||c.typ==='키카펀치').map(c=>c.mold_code));
-  NOC=Object.keys(BY).filter(m=>!has.has(m)).map(m=>({mold:m,q:sum30(m),l:info(m),rep:BY[m].some(r=>r.src==='일보')})).filter(x=>x.q>0).sort((a,b)=>b.q-a.q);
+  NOC=Object.keys(BY).filter(m=>!has.has(m)).map(m=>({mold:m,q:sum30(m),l:info(m),rep:BY[m].some(r=>(r.machine_code==='025'||r.machine_code==='026')&&r.ymd>='2026-11-03')})).filter(x=>x.q>0).sort((a,b)=>b.q-a.q);
 }
 function hit(mold,l,typ){const q=fq.value.trim().toUpperCase();return (!ft.value||!typ||ft.value===typ)&&(!q||(mold+' '+(l.item_code||'')+' '+(l.item_name||'')).toUpperCase().includes(q));}
 function rows(){const s=sumF||fs.value;return ROWS.filter(r=>(fa.checked||r.act)&&(s==='act'?(r.st==='over'||r.st==='plan'):!s||r.st===s)&&hit(r.mold,r.l,r.typ));}
@@ -278,11 +280,11 @@ function render(){
   const one=TAB===1;tbl.className=one?'m1':'m2';sum.style.display=noc.style.display=one?'':'none';lfs.style.display=lfa.style.display=one?'':'none';
   dr.style.display=TAB===3?'block':'none';ft.parentNode.style.display=TAB===3?'none':'';tbl.parentNode.style.display=TAB===3?'none':'';
   if(TAB===3){ptitle.textContent='금형 예방점검 작업 초안 · '+today();drRender();return;}
-  ptitle.textContent=(one?'금형 예방점검 도래 현황 · ':'금형 예방점검 이력 · ')+today()+' · 마감수량 기준';
+  ptitle.textContent=(one?'금형 예방점검 도래 현황 · ':'금형 예방점검 이력 · ')+today()+' · 생산일보 기준';
   if(!one){
     const hall=hrows();VIEW=hall.slice(0,HMAX);
     if(hall.length>HMAX)ptitle.textContent+=` · 전체 ${fmt(hall.length)}건 중 최근 ${HMAX}건 표시 (검색하면 이전 이력도 나옵니다 · 엑셀은 전체)`;
-    tbl.innerHTML=VIEW.length?'<tr><th>검사일시</th><th>금형</th><th>품번 · 품명</th><th>점검유형</th><th style="'+NUM+'">주기</th><th style="'+NUM+'">MES 점검타발수</th><th style="'+NUM+'">마감수량 기준</th><th style="'+NUM+'">주기 대비</th><th>점검자</th><th>내용</th><th>등록</th><th class="noprint"></th></tr>'+VIEW.map((r,i)=>{
+    tbl.innerHTML=VIEW.length?'<tr><th>검사일시</th><th>금형</th><th>품번 · 품명</th><th>점검유형</th><th style="'+NUM+'">주기</th><th style="'+NUM+'">MES 점검타발수</th><th style="'+NUM+'">일보 기준</th><th style="'+NUM+'">주기 대비</th><th>점검자</th><th>내용</th><th>등록</th><th class="noprint"></th></tr>'+VIEW.map((r,i)=>{
       const v=Math.max(r.real||0,r.mes_shots||0),p=r.cycle&&v?v/r.cycle*100:0;
       return `<tr><td>${esc(r.checked_at.slice(0,16).replace('T',' '))}</td><td><b>${esc(r.mold_code)}</b></td><td>${part(r.l)}</td><td>${esc(r.typ)}</td><td class="r">${r.cycle?fmt(r.cycle):'-'}</td><td class="r">${r.mes_shots==null?'-':fmt(r.mes_shots)}</td><td class="r">${r.real==null?'<span style="color:#64748b">-</span>':'<b>'+fmt(r.real)+'</b>'}</td><td class="r ${p>=120?'warn':''}">${p?p.toFixed(0)+'%':'-'}</td><td>${esc(r.checker)}</td><td>${esc(r.memo)}</td><td>${esc(r.src)}</td><td class="noprint">${r.id?`<a href="#" onclick="delChk(${i});return false" style="font-size:11px;color:#b91c1c">삭제</a>`:''}</td></tr>`;}).join(''):'<tr><td class="empty">점검 이력이 없습니다</td></tr>';
     return;
@@ -293,7 +295,7 @@ function render(){
   VIEW=rows();
   tbl.innerHTML=VIEW.length?'<tr><th>상태</th><th>금형</th><th>품번 · 품명</th><th>점검유형</th><th style="'+NUM+'">주기</th><th style="'+NUM+'">점검 후 타발수</th><th>도달률</th><th style="'+NUM+'">남은 타발수</th><th style="'+NUM+'">일평균(30일)</th><th>도래 예정</th><th>최근 점검</th><th>최근 생산</th><th class="noprint"></th></tr>'+VIEW.map((r,i)=>{
     const [c,l]=LB[r.st],col=r.st==='over'?'#ef4444':r.st==='plan'?'#f97316':'#22c55e';
-    return `<tr><td><span class="b ${c}">${l}</span></td><td><b>${esc(r.mold)}</b>${r.mnt?`<span class="mnt"> · ${esc(r.mnt)} 장착중</span>`:''}${r.rep?'<span class="tag">카운터 고장 · 일보 기준</span>':''}</td><td>${part(r.l)}</td><td>${esc(r.typ)}</td><td class="r">${fmt(r.cycle)}</td><td class="r"><b>${fmt(r.since)}</b>${r.mes?'<span class="tag">MES 누적</span>':r.early&&r.lc?`<span class="tag">${esc(DATA_START.slice(5))} 이후만</span>`:''}</td>
+    return `<tr><td><span class="b ${c}">${l}</span></td><td><b>${esc(r.mold)}</b>${r.mnt?`<span class="mnt"> · ${esc(r.mnt)} 장착중</span>`:''}${!r.mes&&r.gap>=.05?`<span class="tag">일보 없는 날 ${Math.round(Math.min(r.gap,1)*100)}% (마감·투입·MES)</span>`:''}</td><td>${part(r.l)}</td><td>${esc(r.typ)}</td><td class="r">${fmt(r.cycle)}</td><td class="r"><b>${fmt(r.since)}</b>${r.mes?'<span class="tag">MES 누적</span>':r.early&&r.lc?`<span class="tag">${esc(DATA_START.slice(5))} 이후만</span>`:''}</td>
     <td><div class="bar-g"><i style="width:${Math.min(r.pct,100)}%;background:${col}"></i><s></s><em>${r.pct.toFixed(0)}%</em></div></td><td class="r ${r.remain<0?'warn':''}">${r.remain<0?'초과 '+fmt(-r.remain):fmt(r.remain)}</td><td class="r">${fmt(r.avg)}</td><td>${r.eta==='도래'?'<b class="warn">도래</b>':esc(r.eta||'-')}</td>
     <td>${r.lc?esc(r.lc.checked_at.slice(0,16).replace('T',' '))+'<div style="font-size:11px;color:#64748b">'+esc(r.lc.checker)+'</div>':'<span style="color:#6d28d9;font-size:11px">이력 없음 ('+esc(DATA_START.slice(5))+'~ 누적)</span>'}</td><td>${esc(r.l.ymd||'-')}</td>
     <td class="noprint"><button class="btn" onclick="openChk(VIEW[${i}].mold,VIEW[${i}].typ)">점검 등록</button> <button class="btn w" onclick="openCyc(VIEW[${i}].mold)">주기</button></td></tr>`;}).join(''):'<tr><td class="empty">해당 금형이 없습니다</td></tr>';
@@ -477,7 +479,7 @@ function xls(){
     const w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.json_to_sheet(d),'작업초안');XLSX.writeFile(w,'금형예방점검_작업초안_'+today()+'.xlsx');return;
   }
   const d=TAB===1?rows().map(r=>({상태:LB[r.st][1].replace(/^\S+\s/,''),금형:r.mold,품번:r.l.item_code||'',품명:r.l.item_name||'',점검유형:r.typ,주기:r.cycle,점검후타발수:r.since,'도달률(%)':Math.round(r.pct),남은타발수:r.remain,'일평균(30일)':Math.round(r.avg),도래예정:r.eta,최근점검:r.lc?r.lc.checked_at.slice(0,16).replace('T',' '):'없음',점검자:r.lc?r.lc.checker:'',비고:[r.rep?'카운터 고장 · 일보 기준':'',r.mes?'MES 누적타발수 사용':''].filter(Boolean).join(', ')}))
-    :hrows().map(r=>({검사일시:r.checked_at.slice(0,16).replace('T',' '),금형:r.mold_code,품번:r.l.item_code||'',품명:r.l.item_name||'',점검유형:r.typ,주기:r.cycle,MES점검타발수:r.mes_shots,마감수량기준:r.real,점검자:r.checker,내용:r.memo}));
+    :hrows().map(r=>({검사일시:r.checked_at.slice(0,16).replace('T',' '),금형:r.mold_code,품번:r.l.item_code||'',품명:r.l.item_name||'',점검유형:r.typ,주기:r.cycle,MES점검타발수:r.mes_shots,일보기준:r.real,점검자:r.checker,내용:r.memo}));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(d),TAB===1?'도래현황':'점검이력');XLSX.writeFile(wb,'금형예방점검_'+(TAB===1?'도래현황_':'이력_')+today()+'.xlsx');
 }
 const $=i=>document.getElementById(i);
