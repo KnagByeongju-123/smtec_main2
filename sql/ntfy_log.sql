@@ -342,7 +342,7 @@ insert into noti.name (src, nm) values
   ('mold_change_notify', '금형교체 실측 기록'), ('qc_daily_notify', '품질 오늘 할 일'), ('spc_alert_notify', 'SPC 기준 미달'), ('pm_report_auto_daily', '월말결재 요청'), ('cnt_day_notify', '월말 재고 실사'), ('weak_time_notify', '특근 점검표'),
   ('close_sync_daily', '생산일보 자동 보정'), ('std_check_notify', '5대표준류 점검'), ('restart_lot_notify', '재가동 로트 끊기'), ('improvement_notify', '개선과제 대장'), ('weekly_report_notify', '주간 회의 자료'), ('check_auto_close', '생산일보 마감 누락'),
   ('close_missing_notify', '마감 미등록 설비'), ('qc_item_map_watch', '공정검사 품목 연결'), ('machine_uncheck_notify', '일상점검 없이 생산 중'), ('machine_uncheck_recap', '일상점검 누락 집계'), ('qc_insp_recap', '공정검사 누락 집계'),
-  ('mold_pm_alert', '금형 점검 시기'), ('iqc_uninspected_notify', '수입검사 전 소재 사용'), ('mes_spec_mismatch_notify', '소재 규격 불일치'), ('material_attachment_fp', '규격이 다른 소재 장착'), ('mes_feed_watch', 'MES 소재 자료 미도착'),
+  ('mold_pm_alert', '금형 점검 시기'), ('iqc_uninspected_notify', '수입검사 전 소재 사용'), ('mes_spec_mismatch_notify', '소재 규격 불일치'), ('material_attachment_fp', '규격이 다른 소재 장착'), ('mes_feed_watch', 'MES 소재 자료 미도착'), ('mes_live_watch', 'MES 실시간 자료 멈춤'),
   ('defect_alert_send', '불량 등록'), ('ntfy_relay', '생산일보 마감 (예비 발송)'), ('noti.tell', '알림 전달 실패 안내'),
   ('prod-close-notify', '생산일보 마감'), ('wo-change-notify', '작업지시 변경'), ('qc-daily-notify', '품질 오늘 할 일'), ('daily-digest', '현장 점검 요약'), ('eval-reminder', '평가 일정'), ('training-notify', '교육 일정'), ('spc-alert', 'SPC 경고 그림'),
   ('audit-backup', '접속기록 백업'), ('std-check-backup', '5대표준류 백업'), ('record-keep', '월 기록 보관'), ('tg-relay/sendMessage', '텔레그램 발송'),
