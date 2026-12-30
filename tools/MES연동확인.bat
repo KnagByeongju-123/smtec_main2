@@ -17,14 +17,99 @@ goto fin
 chcp 65001 >nul
 echo.
 echo   Python not found on this PC.
-echo   이 PC에서 파이썬을 찾지 못했습니다. mes_monitor.py가 켜져 있는 PC에서 실행해 주세요.
+echo   이 PC에는 동기화 프로그램(mes_monitor.py)이 없습니다. 같은 네트워크에서 그 PC를 찾는 중 ... (10~20초)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$m='#==P'+'S==#';$e='#==/P'+'S==#';$s=[IO.File]::ReadAllText($env:MLC_SELF,[Text.Encoding]::UTF8);$a=$s.IndexOf($m)+$m.Length;Invoke-Expression $s.Substring($a,$s.IndexOf($e)-$a)"
 :fin
 echo.
 if not defined MLC_QUIET pause
 exit /b
+#==PS==#
+# 같은 네트워크에서 동기화 프로그램의 주소(5100번)가 열린 PC 를 찾는다. PC 이름과 주소는 화면에만 보여 준다
+$ErrorActionPreference = 'SilentlyContinue'
+$port = 5100
+function Say($t) { [Console]::Out.WriteLine($t) }
+function Priv($ip) { return ($ip -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') }
+function Sweep($ips, $ms) {
+  $cs = @()
+  foreach ($ip in $ips) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { [void]$c.BeginConnect($ip, $port, $null, $null) } catch {}
+    $cs += ,@($ip, $c)
+  }
+  Start-Sleep -Milliseconds $ms
+  $o = @()
+  foreach ($x in $cs) { if ($x[1].Connected) { $o += $x[0] }; try { $x[1].Close() } catch {} }
+  return $o
+}
+function Health($ip) {
+  try {
+    $r = [Net.WebRequest]::Create('http://' + $ip + ':' + $port + '/api/health'); $r.Timeout = 3000; $r.Proxy = $null
+    $p = $r.GetResponse(); $t = (New-Object IO.StreamReader($p.GetResponseStream())).ReadToEnd(); $p.Close()
+    return 'OK ' + $t
+  } catch {
+    $e = $_.Exception
+    while ($e -and -not ($e -is [Net.WebException])) { $e = $e.InnerException }
+    if ($e -and $e.Response) { return 'HTTP ' + [int]$e.Response.StatusCode }
+    return $null
+  }
+}
+function PcName($ip) {
+  $n = $null
+  try {
+    $o = nbtstat -A $ip 2>$null
+    foreach ($l in $o) { if ($l -match '^\s*(\S+)\s+<20>') { $n = $matches[1]; break } }
+    if (-not $n) { foreach ($l in $o) { if ($l -match '^\s*(\S+)\s+<00>') { $n = $matches[1]; break } } }
+  } catch {}
+  if (-not $n) { try { $h = [Net.Dns]::GetHostEntry($ip).HostName; if ($h -and $h -ne $ip) { $n = $h } } catch {} }
+  return $n
+}
+$mine = @(); $near = @()
+try { foreach ($a in [Net.Dns]::GetHostAddresses([Net.Dns]::GetHostName())) { if ($a.AddressFamily -eq 'InterNetwork') { $mine += $a.ToString() } } } catch {}
+try { foreach ($l in (ipconfig)) { if (($l -match 'IPv4') -and ($l -match '(\d+\.\d+\.\d+\.\d+)')) { $mine += $matches[1] } } } catch {}
+try { foreach ($l in (arp -a)) { if ($l -match '^\s*(\d+\.\d+\.\d+\.\d+)\s+([0-9a-fA-F]{2}-){5}[0-9a-fA-F]{2}') { $near += $matches[1] } } } catch {}
+$mine = @($mine | Where-Object { Priv $_ } | Select-Object -Unique)
+$near = @($near | Where-Object { (Priv $_) -and ($_ -notmatch '\.255$') })
+$nets = @()
+foreach ($ip in ($mine + $near)) { $n = $ip.Substring(0, $ip.LastIndexOf('.')); if ($nets -notcontains $n) { $nets += $n } }
+$nets = @($nets | Select-Object -First 4)
+$targets = @()
+foreach ($n in $nets) { for ($i = 1; $i -le 254; $i++) { $ip = $n + '.' + $i; if ($mine -notcontains $ip) { $targets += $ip } } }
+if ($env:MLC_NET) { $targets = @($env:MLC_NET.Split(',')); $nets = @('test') }
+$self = @(Sweep @('127.0.0.1') 400).Count -gt 0
+$open = @()
+for ($i = 0; $i -lt $targets.Count; $i += 127) {
+  $j = [Math]::Min($i + 126, $targets.Count - 1)
+  $open += @(Sweep $targets[$i..$j] 1500)
+}
+$found = @(); $mute = @()
+foreach ($ip in $open) { $h = Health $ip; if ($h) { $found += ,@($ip, (PcName $ip), $h) } else { $mute += $ip } }
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
+if ($self) { Say '  이 PC 에 동기화 프로그램의 주소(5100번)가 열려 있습니다. 이 PC 가 맞습니다.' }
+if ($found.Count -gt 0) {
+  Say '  찾았습니다. 동기화 프로그램이 켜져 있는 PC :'
+  foreach ($f in $found) {
+    $nm = $f[1]; if (-not $nm) { $nm = '(이름을 알 수 없음)' }
+    $tag = ''; if (-not $f[2].StartsWith('OK')) { $tag = '    (후보: 확인 주소의 대답이 다름)' }
+    Say ('      PC 이름 : ' + $nm + '    주소 : ' + $f[0] + $tag)
+  }
+  Say '  그 PC 에서 이 파일(MES연동확인.bat)을 다시 실행해 주세요.'
+  Say '  (PC 이름은 그 PC 의 [시작 - 설정 - 시스템 - 정보] 에 나오는 "디바이스 이름"입니다)'
+} elseif (-not $self) {
+  if ($nets.Count -eq 0) { Say '  이 PC 의 네트워크 주소를 알 수 없어 찾지 못했습니다.' }
+  else {
+    Say ('  같은 네트워크(' + ($nets -join '.x, ') + '.x)에서는 찾지 못했습니다.')
+    Say '  그 PC 가 꺼져 있거나, 다른 네트워크에 있거나, 방화벽이 막고 있습니다.'
+  }
+}
+if ($mute.Count -gt 0) { Say ('  (5100번은 열려 있지만 대답하지 않는 PC : ' + ($mute -join ', ') + ')') }
+if ($env:MLC_PY) {
+  Say ('@@N=' + $found.Count)
+  foreach ($f in $found) { $t = ($f[2] -replace '\s+', ' '); if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }; Say ('@@H=' + $t) }
+}
+#==/PS==#
 #==PY==#
 # -*- coding: utf-8 -*-
-# MES 연동 확인 도구 v1.1 (읽기 전용)
+# MES 연동 확인 도구 v1.2 (읽기 전용)
 #  QR 장착을 PIMMES 원소재 투입으로 자동 등록하려면 투입 표와 등록 방법을 알아야 한다.
 #  공장 PC 의 동기화 프로그램(mes_monitor.py)과 PIMMES 표 구조를 읽어 결과 파일 하나로 모은다.
 #  - 프로그램을 실행하거나 고치지 않는다. DB 는 읽기 전용 트랜잭션에서 SELECT 만 한다.
@@ -32,7 +117,7 @@ exit /b
 import ast, base64, collections, configparser, datetime, glob, json, os, platform, re, subprocess, sys, threading, time
 from urllib.parse import quote
 
-VER, OUTNAME, BUDGET = '1.1', 'MES연동확인_결과.txt', 200
+VER, OUTNAME, BUDGET = '1.2', 'MES연동확인_결과.txt', 200
 T0, WIN = time.time(), os.name == 'nt'
 sys.setrecursionlimit(8000)
 SELF = os.environ.get('MLC_SELF') or ''
@@ -719,6 +804,23 @@ def reexec(run, main, hits):
             subprocess.call([e, '-X', 'utf8', '-c', boot], env=dict(os.environ, MLC_RE='1', MLC_FOUND=json.dumps([main, hits]))); return True
     return False
 
+PS_BOOT = "$m='#==P'+'S==#';$e='#==/P'+'S==#';$s=[IO.File]::ReadAllText($env:MLC_SELF,[Text.Encoding]::UTF8);$a=$s.IndexOf($m)+$m.Length;Invoke-Expression $s.Substring($a,$s.IndexOf($e)-$a)"
+def lan_find():
+    """이 PC 에 프로그램이 없을 때: 같은 네트워크에서 동기화 프로그램의 주소(5100번)가 열린 PC 를 찾는다.
+    PC 이름과 주소는 화면에만 보여 주고 결과 파일에는 적지 않는다"""
+    if not (WIN and SELF): return
+    try:
+        o = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PS_BOOT],
+                           capture_output=True, timeout=90, env=dict(os.environ, MLC_PY='1')).stdout.decode('utf-8', 'replace')
+    except Exception as e:
+        rep(f'  같은 네트워크에서 찾기: 실행 안 됨 ({type(e).__name__})'); say('  찾지 못했습니다. 그 프로그램이 켜져 있는 PC 에서 다시 실행해 주세요.'); return
+    n = None
+    for l in o.replace('\ufeff', '').splitlines():
+        if l.startswith('@@N='): n = l[4:].strip()
+        elif l.startswith('@@H='): rep('  그 PC 의 대답: ' + l[4:][:300])
+        elif l.strip(): say(l)
+    rep(f'  같은 네트워크에서 찾기: {n + "대 찾음" if n is not None else "결과 없음"} (PC 이름과 주소는 화면에만 표시)')
+
 def save(txt):
     home = os.path.expanduser('~')
     desk = [os.path.join(b, x) for b in (os.environ.get('OneDrive') or home, home) for x in ('Desktop', '바탕 화면')]
@@ -751,11 +853,13 @@ def main():
     rep('찾은 동기화 프로그램:')
     for p in hits: rep(f"  {'* ' if p == mon else '  '}{p} · {os.path.getsize(p):,}바이트 · {datetime.datetime.fromtimestamp(os.path.getmtime(p)):%Y-%m-%d %H:%M}")
     if not mon:
-        rep('  없음'); p = save(scrub('\n'.join(REP)))
-        say()
+        rep('  없음'); say()
         if any(e.lower().endswith('.exe') and IS_MON.search(e[:-4] + '.py') for e, _ in run):
+            p = save(scrub('\n'.join(REP)))
             say('  mes_monitor 가 실행 파일(.exe)로만 있고 원본(.py)이 없습니다. 아래 결과 파일을 Claude 대화창에 올려 주세요.'); say(f'    {p}')
-        else: say('  이 PC 에는 mes_monitor.py 가 없습니다. 그 프로그램이 켜져 있는 PC 에서 다시 실행해 주세요.')
+        else:
+            say('  이 PC 에는 mes_monitor.py 가 없습니다. 같은 네트워크에서 그 프로그램이 켜져 있는 PC 를 찾는 중 ... (10~20초)')
+            lan_find(); save(scrub('\n'.join(REP)))
         return 1
     say(f'      찾음: {mon}')
     say('  2/4 프로그램 내용을 읽는 중 ... (비밀번호와 접속 정보는 지웁니다)')
